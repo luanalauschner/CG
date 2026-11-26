@@ -25,6 +25,16 @@
  *     - Dardos em voo seguem a trajetória (leve queda) sempre apontados na direção
  *       do movimento; ao atingir o cenário ficam CRAVADOS por alguns segundos; ao
  *       atingir um inimigo causam dano.
+ *
+ *  T3:
+ *     - a besta e os dardos agora têm TEXTURAS (madeira e metal);
+ *     - ESCUDO de madeira (botão DIREITO do mouse, enquanto pressionado): a besta
+ *       desce para fora da tela e o escudo sobe (animação de troca de armas);
+ *       ao soltar o botão o escudo desce e a besta volta. O lado de dentro do
+ *       escudo (o único visto pelo jogador) mostra as tábuas de madeira;
+ *     - o disparo da besta agora é só no botão ESQUERDO (o direito é o escudo);
+ *     - sons de disparo e de troca de arma;
+ *     - 'pausado': trava o jogador nas telas de morte/vitória.
  * =====================================================================================
  */
 
@@ -33,6 +43,7 @@ import { PointerLockControls } from '../build/jsm/controls/PointerLockControls.j
 import { OrbitControls } from '../build/jsm/controls/OrbitControls.js';
 import { createActor, STEP_HEIGHT } from './collision.js';
 import { ESCALA } from './environment.js';
+import { materialTexturizado, TEX_LOCAL, TEX_REPO } from './textures.js';
 
 // -------------------------------------------------------------------------------------
 // Parâmetros do personagem
@@ -100,6 +111,7 @@ export class CameraController {
       this.controls = new PointerLockControls(this.fpCamera, renderer.domElement);
 
       this.modoOrbital = false;
+      this.pausado     = false; // T3: true nas telas de morte/vitória (jogador parado)
 
       // --- Estado do teclado ----------------------------------------------------
       this.teclas = { frente: false, tras: false, esquerda: false, direita: false, correr: false };
@@ -118,7 +130,19 @@ export class CameraController {
 
    /** True quando o mouse está capturado (olhar com o mouse e disparar). */
    get ativo() {
-      return !this.modoOrbital && this.controls.isLocked;
+      return !this.modoOrbital && !this.pausado && this.controls.isLocked;
+   }
+
+   /** T3: pausa (telas de fim de jogo) ou retoma o controle do jogador. */
+   setPausado(p) {
+      this.pausado = p;
+      this.teclas.frente = this.teclas.tras = false;
+      this.teclas.esquerda = this.teclas.direita = this.teclas.correr = false;
+      this.velH.set(0, 0, 0);
+      if (p) {
+         if (this.modoOrbital) this.alternarCameraOrbital();
+         this.controls.unlock();
+      }
    }
 
    // ---------------------------------------------------------------------------
@@ -130,7 +154,7 @@ export class CameraController {
       // qualquer ponto da tela captura o mouse (esse clique não dispara a besta,
       // ver ShootingSystem). Depois de um ESC, basta clicar de novo.
       document.addEventListener('mousedown', () => {
-         if (!this.modoOrbital && !this.controls.isLocked) this.controls.lock();
+         if (!this.modoOrbital && !this.pausado && !this.controls.isLocked) this.controls.lock();
       });
 
       this.controls.addEventListener('lock',   () => this._atualizarInterface());
@@ -154,6 +178,7 @@ export class CameraController {
       // As setas e o espaço rolariam a página; aqui eles são comandos do jogo
       if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
 
+      if (this.pausado) return;
       switch (event.code) {
          case 'KeyW': case 'ArrowUp':    this.teclas.frente   = pressionada; break;
          case 'KeyS': case 'ArrowDown':  this.teclas.tras     = pressionada; break;
@@ -208,6 +233,7 @@ export class CameraController {
          this.orbit.update();
          return;
       }
+      if (this.pausado) return;
 
       const estavaNoChao = this.actor.onGround;
       const vyAntes = this.actor.velocityY;
@@ -353,16 +379,34 @@ const DARDO = {
 };
 const RECARGA = 0.9; // tempo (s) entre um disparo e o próximo
 
-// Materiais (Lambert) da besta e dos dardos
+// Materiais (Lambert) da besta, dos dardos e do escudo.
+// T3: madeira e metal texturizados. As peças das armas são pequenas, então usam
+// as UVs originais das geometrias (a imagem inteira em cada face, 'tamanho' 1):
+// numa coronha comprida, os veios da madeira acompanham o comprimento da peça.
 const MAT = {
-   madeira:     new THREE.MeshLambertMaterial({ color: "rgb(120,74,40)" }),
-   madeiraClara:new THREE.MeshLambertMaterial({ color: "rgb(170,120,70)" }),
-   ferro:       new THREE.MeshLambertMaterial({ color: "rgb(78,80,88)" }),
-   aco:         new THREE.MeshLambertMaterial({ color: "rgb(165,170,180)" }),
+   madeira:     materialTexturizado({ mapa: TEX_REPO + 'wood.png', normal: TEX_LOCAL + 'wood_normal.jpg',
+                                      cor: "rgb(150,100,62)", forcaNormal: 0.8 }),
+   madeiraClara:materialTexturizado({ mapa: TEX_REPO + 'wood.png', cor: "rgb(215,170,115)" }),
+   ferro:       materialTexturizado({ mapa: TEX_REPO + 'darkcement.jpg', normal: TEX_LOCAL + 'darkcement_normal.jpg',
+                                      cor: "rgb(120,122,132)", forcaNormal: 0.6 }),
+   aco:         materialTexturizado({ mapa: TEX_REPO + 'cement.jpg', normal: TEX_LOCAL + 'darkcement_normal.jpg',
+                                      cor: "rgb(200,205,215)", forcaNormal: 0.4 }),
    corda:       new THREE.MeshLambertMaterial({ color: "rgb(225,212,180)" }),
-   haste:       new THREE.MeshLambertMaterial({ color: "rgb(196,160,108)" }),
+   haste:       materialTexturizado({ mapa: TEX_REPO + 'wood.png', cor: "rgb(225,185,130)" }),
    pena:        new THREE.MeshLambertMaterial({ color: "rgb(170,30,30)", side: THREE.DoubleSide }),
-   penaClara:   new THREE.MeshLambertMaterial({ color: "rgb(235,230,220)", side: THREE.DoubleSide })
+   penaClara:   new THREE.MeshLambertMaterial({ color: "rgb(235,230,220)", side: THREE.DoubleSide }),
+   // Escudo: tábuas de madeira (teto.jpg é uma textura de tábuas) com normal map
+   tabuas:      materialTexturizado({ mapa: TEX_REPO + 'teto.jpg', normal: TEX_LOCAL + 'teto_normal.jpg',
+                                      cor: "rgb(205,150,105)", forcaNormal: 1.0 }),
+   couro:       materialTexturizado({ mapa: TEX_REPO + 'wood.png', cor: "rgb(95,58,35)" })
+};
+
+// Escudo: posição na tela (filho da câmera) e tempo da troca de armas
+const ESCUDO = {
+   raio: 0.30,
+   erguido: new THREE.Vector3(-0.04, -0.07, -0.70), // ocupa ~3/4 da altura da tela
+   baixado: new THREE.Vector3(-0.04, -0.95, -0.70), // fora da tela, abaixo
+   velocidade: 4.5                                  // fração da troca por segundo
 };
 
 /** Cilindro fino ligando dois pontos (cordas, tirantes). */
@@ -440,21 +484,95 @@ export class ShootingSystem {
     * @param {CollisionSystem} collision
     * @param {SistemaDeInimigos} inimigos alvos que podem receber dano
     */
-   constructor(scene, cameraCtrl, collision, inimigos) {
+   constructor(scene, cameraCtrl, collision, inimigos, sons = null) {
       this.scene      = scene;
       this.cameraCtrl = cameraCtrl;
       this.collision  = collision;
       this.inimigos   = inimigos;
+      this.sons       = sons;
+
+      // T3 - escudo
+      this.querEscudo = false; // botão direito pressionado?
+      this.tEscudo    = 0;     // 0 = besta em uso, 1 = escudo totalmente erguido
 
       this.dardos   = [];   // em voo ou cravados
       this.recarga  = RECARGA; // tempo desde o último disparo
       this.recuo    = 0;       // animação de recuo da besta
       this.deslocamentoParede = 0;
+      this.armasVisiveis = true;
 
       this.barraRecarga = document.querySelector('#recarga .valor');
 
       this._criarBesta();
+      this._criarEscudo();
       this._registrarEventos();
+   }
+
+   /**
+    * T3 - ESCUDO redondo de madeira, preso à câmera.
+    * O disco é um cilindro baixo com o eixo apontando para a câmera: a face
+    * INTERNA (voltada para o jogador) mostra as tábuas da textura. Por cima dela
+    * ficam duas cintas de ferro e a alça de couro; em volta, um aro de ferro.
+    */
+   _criarEscudo() {
+      const R = ESCUDO.raio;
+      const escudo = new THREE.Group();
+
+      // Disco de tábuas: CylinderGeometry gira para o eixo ficar em Z
+      const disco = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.035, 48), MAT.tabuas);
+      disco.rotation.x = Math.PI / 2;
+      escudo.add(disco);
+
+      // Aro de ferro na borda
+      const aro = new THREE.Mesh(new THREE.TorusGeometry(R, 0.016, 8, 48), MAT.ferro);
+      escudo.add(aro);
+
+      // Cintas de ferro (lado interno, z positivo = lado da câmera)
+      for (const y of [-0.15, 0.15]) {
+         const comp = 2 * Math.sqrt(R * R - y * y) - 0.02;
+         const cinta = new THREE.Mesh(new THREE.BoxGeometry(comp, 0.035, 0.008), MAT.ferro);
+         cinta.position.set(0, y, 0.021);
+         escudo.add(cinta);
+         // rebites nas pontas das cintas
+         for (const sx of [-1, 1]) {
+            const rebite = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), MAT.aco);
+            rebite.position.set(sx * (comp / 2 - 0.02), y, 0.027);
+            escudo.add(rebite);
+         }
+      }
+
+      // Alça (empunhadura) de couro na vertical, no centro
+      const alca = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.17, 0.02), MAT.couro);
+      alca.position.set(0, 0, 0.045);
+      escudo.add(alca);
+      for (const y of [-0.075, 0.075]) {
+         const suporte = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.02, 0.03), MAT.ferro);
+         suporte.position.set(0, y, 0.03);
+         escudo.add(suporte);
+      }
+
+      // Bossa (umbo) do lado de fora: só aparece na câmera orbital/sombras
+      const bossa = new THREE.Mesh(new THREE.SphereGeometry(0.07, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), MAT.aco);
+      bossa.rotation.x = -Math.PI / 2;
+      bossa.position.z = -0.018;
+      escudo.add(bossa);
+
+      escudo.traverse(o => { if (o.isMesh) { o.receiveShadow = true; o.userData.semSombra = true; } });
+      escudo.position.copy(ESCUDO.baixado);
+      escudo.visible = false;
+      this.escudo = escudo;
+      this.cameraCtrl.fpCamera.add(escudo);
+   }
+
+   /** Escudo erguido o suficiente para proteger o jogador (dano reduzido). */
+   get escudoAtivo() { return this.tEscudo > 0.6; }
+
+   /** Abaixa o escudo imediatamente (usado no reinício). */
+   reiniciar() {
+      this.querEscudo = false;
+      this.tEscudo = 0;
+      this.recarga = RECARGA;
+      for (let i = this.dardos.length - 1; i >= 0; i--) this._removerDardo(i);
    }
 
    /**
@@ -561,16 +679,33 @@ export class ShootingSystem {
       this.cameraCtrl.fpCamera.add(besta);
    }
 
-   /** Registra os eventos de disparo (qualquer botão do mouse). */
+   /**
+    * Eventos do mouse:
+    *   botão ESQUERDO -> dispara a besta;
+    *   botão DIREITO  -> ergue o escudo enquanto estiver pressionado (T3).
+    */
    _registrarEventos() {
       document.addEventListener('mousedown', (event) => {
          if (!this.cameraCtrl.ativo) return;
-         if (event.button === 0 || event.button === 2) this.atirar();
+         if (event.button === 0) this.atirar();
+         if (event.button === 2) this._setEscudo(true);
       });
+      document.addEventListener('mouseup', (event) => {
+         if (event.button === 2) this._setEscudo(false);
+      });
+      // Ao perder o mouse (ESC, câmera orbital, fim de jogo) o escudo é baixado
+      this.cameraCtrl.controls.addEventListener('unlock', () => this._setEscudo(false));
       document.addEventListener('contextmenu', (event) => event.preventDefault());
    }
 
-   get pronto() { return this.recarga >= RECARGA; }
+   _setEscudo(erguer) {
+      if (this.querEscudo === erguer) return;
+      this.querEscudo = erguer;
+      if (this.sons) this.sons.tocar('trocaArma');
+   }
+
+   // Só dispara com a recarga completa e com a besta em posição (sem o escudo)
+   get pronto() { return this.recarga >= RECARGA && this.tEscudo < 0.05; }
 
    /** Dispara o dardo carregado (se a recarga já terminou). */
    atirar() {
@@ -596,6 +731,7 @@ export class ShootingSystem {
       malha.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), direcao);
       malha.traverse(o => { if (o.isMesh) o.castShadow = true; });
       this.scene.add(malha);
+      if (this.sons) this.sons.tocar('besta');
 
       this.dardos.push({
          malha,
@@ -653,14 +789,34 @@ export class ShootingSystem {
 
       this.deslocamentoParede = THREE.MathUtils.lerp(this.deslocamentoParede, zAlvoParede, suavizacao * delta);
 
+      // --- T3: troca de armas (besta <-> escudo) ------------------------------------
+      // tEscudo vai de 0 a 1 em velocidade constante e passa por um smoothstep.
+      // Na 1ª metade da troca a besta desce para fora da tela; na 2ª metade o
+      // escudo sobe (e o inverso ao soltar o botão direito).
+      const alvoEscudo = this.querEscudo ? 1 : 0;
+      if (this.tEscudo !== alvoEscudo) {
+         const sentido = Math.sign(alvoEscudo - this.tEscudo);
+         this.tEscudo = THREE.MathUtils.clamp(this.tEscudo + sentido * ESCUDO.velocidade * delta, 0, 1);
+      }
+      const sBesta  = THREE.MathUtils.smoothstep(this.tEscudo, 0.0, 0.55); // besta descendo
+      const sEscudo = THREE.MathUtils.smoothstep(this.tEscudo, 0.45, 1.0); // escudo subindo
+
       // --- Recuo e balanço da besta -----------------------------------------------
       this.recuo = Math.max(0, this.recuo - delta * 5);
       const r = this.recuo * this.recuo;
       const bal = this.cameraCtrl.balanco;
       this.arma.position.set(this.posBase.x + bal * 0.6,
-                             this.posBase.y - Math.abs(bal) * 0.5 + r * 0.02,
+                             this.posBase.y - Math.abs(bal) * 0.5 + r * 0.02 - sBesta * 0.6,
                              this.posBase.z + r * 0.12 + this.deslocamentoParede);
-      this.arma.rotation.x = 0.04 + r * 0.18;
+      this.arma.rotation.x = 0.04 + r * 0.18 - sBesta * 0.5;
+      this.arma.visible = this.armasVisiveis && sBesta < 0.999;
+
+      // Escudo: sobe de baixo, girando levemente até ficar de frente
+      this.escudo.position.lerpVectors(ESCUDO.baixado, ESCUDO.erguido, sEscudo);
+      this.escudo.position.x += bal * 0.4;
+      this.escudo.position.y -= Math.abs(bal) * 0.4;
+      this.escudo.rotation.set((1 - sEscudo) * 0.9, (1 - sEscudo) * -0.35, (1 - sEscudo) * 0.25);
+      this.escudo.visible = this.armasVisiveis && sEscudo > 0.001;
 
       // --- Dardos -----------------------------------------------------------------
       const ponta = new THREE.Vector3();
@@ -731,8 +887,8 @@ export class ShootingSystem {
       return this.dardos.filter(d => !d.cravado).length;
    }
 
-   /** Esconde ou mostra a besta. */
+   /** Esconde ou mostra as armas (besta e escudo). */
    setVisivel(v) {
-      this.arma.visible = v;
+      this.armasVisiveis = v;
    }
 }

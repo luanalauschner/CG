@@ -1,0 +1,364 @@
+/* =====================================================================
+   T3 - Estilo da MIRA, da barra de RECARGA, do HUD de CHAVES, da barra
+        de HP, da TELA DE CARREGAMENTO e das TELAS DE FIM DE JOGO
+
+   Todos os elementos ficam sobrepostos ao canvas com
+   'pointer-events: none', para nunca capturarem cliques do mouse
+   (que precisam chegar ao sistema de disparos).
+   ===================================================================== */
+
+#crosshair {
+   position: fixed;
+   left: 50%;
+   top: 50%;
+   width: 24px;
+   height: 24px;
+   margin-left: -12px;   /* metade da largura -> centraliza de fato */
+   margin-top: -12px;    /* metade da altura                        */
+   pointer-events: none;
+   z-index: 20;
+   display: none;        /* só aparece quando o mouse está capturado */
+}
+
+#crosshair span {
+   position: absolute;
+   background: rgba(255, 255, 255, 0.95);
+   box-shadow: 0 0 3px rgba(0, 0, 0, 0.95);
+}
+
+/* traço horizontal */
+#crosshair .ch-h {
+   left: 0;
+   top: 11px;
+   width: 24px;
+   height: 2px;
+}
+
+/* traço vertical */
+#crosshair .ch-v {
+   top: 0;
+   left: 11px;
+   width: 2px;
+   height: 24px;
+}
+
+/* ponto central */
+#crosshair .ch-dot {
+   left: 10px;
+   top: 10px;
+   width: 4px;
+   height: 4px;
+   border-radius: 50%;
+   background: rgba(255, 60, 60, 0.95);
+}
+
+/* ---------------------------------------------------------------------
+   Barra de recarga da besta
+   --------------------------------------------------------------------- */
+#recarga {
+   position: fixed;
+   left: 50%;
+   top: 50%;
+   width: 60px;
+   height: 4px;
+   margin-left: -30px;
+   margin-top: 22px;
+   background: rgba(0, 0, 0, 0.45);
+   border-radius: 2px;
+   pointer-events: none;
+   z-index: 20;
+   opacity: 0;
+   transition: opacity 0.2s;
+}
+
+#recarga .valor {
+   width: 100%;
+   height: 100%;
+   border-radius: 2px;
+   background: rgb(255, 200, 80);
+}
+
+/* ---------------------------------------------------------------------
+   HUD das chaves (canto superior direito)
+   --------------------------------------------------------------------- */
+#hud-chaves {
+   position: fixed;
+   right: 16px;
+   top: 16px;
+   padding: 10px 14px;
+   background: rgba(0, 0, 0, 0.45);
+   border-radius: 8px;
+   color: white;
+   font-family: Arial, Helvetica, sans-serif;
+   font-size: 15px;
+   text-align: center;
+   pointer-events: none;
+   z-index: 20;
+}
+
+#hud-chaves .slots {
+   display: flex;
+   justify-content: center;
+   gap: 10px;
+   margin-bottom: 6px;
+}
+
+#hud-chaves .slot {
+   width: 20px;
+   height: 20px;
+   border-radius: 50%;
+   border: 2px solid rgba(255, 220, 140, 0.8);
+   background: rgba(255, 255, 255, 0.08);
+}
+
+/* T3: cada slot tem a cor da sua chave (variável --cor definida em keys.js) */
+#hud-chaves .slot {
+   border-color: var(--cor);
+}
+
+/* chave carregada pelo jogador */
+#hud-chaves .slot.cheia {
+   background: radial-gradient(circle at 35% 35%, #fff, var(--cor) 60%);
+   box-shadow: 0 0 10px var(--cor);
+}
+
+/* chave já colocada em um pedestal (borda branca) */
+#hud-chaves .slot.colocada {
+   background: radial-gradient(circle at 35% 35%, #fff, var(--cor) 60%);
+   border-color: white;
+   box-shadow: 0 0 12px white;
+}
+
+#hud-chaves.pulso {
+   animation: pulsoHud 0.5s ease-out;
+}
+
+@keyframes pulsoHud {
+   0%   { transform: scale(1.12); background: rgba(255, 190, 60, 0.55); }
+   100% { transform: scale(1);    background: rgba(0, 0, 0, 0.45); }
+}
+
+/* ---------------------------------------------------------------------
+   T3 - Barra de HP do jogador (canto inferior esquerdo, acima do status)
+   --------------------------------------------------------------------- */
+#hp {
+   position: fixed;
+   left: 16px;
+   bottom: 56px;
+   width: 300px;
+   padding: 8px 12px 10px;
+   background: rgba(0, 0, 0, 0.45);
+   border-radius: 8px;
+   color: white;
+   font-family: Arial, Helvetica, sans-serif;
+   font-size: 14px;
+   pointer-events: none;
+   z-index: 20;
+}
+
+#hp .rotulo {
+   margin-bottom: 5px;
+   letter-spacing: 1px;
+}
+
+#hp .barra {
+   height: 16px;
+   border-radius: 8px;
+   background: rgba(255, 255, 255, 0.15);
+   border: 1px solid rgba(255, 255, 255, 0.5);
+   overflow: hidden;
+}
+
+#hp .preenchimento {
+   width: 100%;
+   height: 100%;
+   border-radius: 8px;
+   transition: width 0.25s ease-out;
+}
+
+#hp.invencivel .barra {
+   box-shadow: 0 0 12px rgba(255, 215, 90, 0.9);
+}
+
+/* Flash na tela quando o jogador é atingido */
+#flash-dano {
+   position: fixed;
+   inset: 0;
+   pointer-events: none;
+   z-index: 15;
+   opacity: 0;
+   box-shadow: inset 0 0 160px 40px rgba(220, 20, 20, 0.85);
+}
+
+#flash-dano.escudo {
+   box-shadow: inset 0 0 120px 20px rgba(120, 170, 255, 0.6);
+}
+
+#flash-dano.ativo {
+   animation: flashDano 0.45s ease-out;
+}
+
+@keyframes flashDano {
+   0%   { opacity: 1; }
+   100% { opacity: 0; }
+}
+
+/* ---------------------------------------------------------------------
+   T3 - Telas de fim de jogo (morte / vitória)
+   --------------------------------------------------------------------- */
+.tela-fim {
+   position: fixed;
+   inset: 0;
+   z-index: 40;
+   display: none;
+   flex-direction: column;
+   align-items: center;
+   justify-content: center;
+   font-family: Georgia, 'Times New Roman', serif;
+   color: white;
+   text-align: center;
+}
+
+.tela-fim.visivel {
+   display: flex;
+   animation: aparecer 0.8s ease-out;
+}
+
+#tela-morte   { background: radial-gradient(circle, rgba(70, 0, 0, 0.55), rgba(20, 0, 0, 0.9)); }
+#tela-vitoria { background: radial-gradient(circle, rgba(60, 30, 110, 0.55), rgba(10, 5, 30, 0.9)); }
+
+.tela-fim h1 {
+   font-size: 64px;
+   margin: 0 0 12px;
+   text-shadow: 0 0 20px rgba(0, 0, 0, 0.9);
+}
+
+.tela-fim p {
+   font-size: 20px;
+   margin: 0 0 30px;
+}
+
+.tela-fim button,
+#botao-start {
+   font-family: Georgia, 'Times New Roman', serif;
+   font-size: 22px;
+   padding: 12px 40px;
+   border: 2px solid rgba(255, 225, 160, 0.9);
+   border-radius: 6px;
+   background: rgba(120, 70, 25, 0.9);
+   color: white;
+   cursor: pointer;
+}
+
+.tela-fim button:hover,
+#botao-start.pronto:hover {
+   background: rgba(170, 100, 35, 0.95);
+}
+
+@keyframes aparecer {
+   0%   { opacity: 0; }
+   100% { opacity: 1; }
+}
+
+/* ---------------------------------------------------------------------
+   T3 - Tela de carregamento (mesma ideia de html/resources/loadingScreen.css)
+   O fundo é uma imagem do próprio castelo; a barra mostra o progresso
+   real do LoadingManager.
+   --------------------------------------------------------------------- */
+#loading-screen {
+   --speed1: 2s;
+   --speed2: 3s;
+   --speed3: 1s;
+   position: fixed;
+   inset: 0;
+   z-index: 50;
+   display: flex;
+   align-items: center;
+   justify-content: center;
+   background: #000 url("assets/textures/tela_carregamento.jpg") center / cover no-repeat;
+   opacity: 1;
+   transition: 1s opacity;
+   font-family: Georgia, 'Times New Roman', serif;
+   color: white;
+}
+
+#loading-screen.fade-out {
+   opacity: 0;
+   pointer-events: none;
+}
+
+#loading-screen .painel {
+   width: 440px;
+   padding: 28px 32px;
+   background: rgba(15, 10, 5, 0.6);
+   border: 1px solid rgba(255, 225, 160, 0.5);
+   border-radius: 10px;
+   text-align: center;
+   box-shadow: 0 0 40px rgba(0, 0, 0, 0.7);
+}
+
+#loading-screen h1 { margin: 0; font-size: 40px; }
+#loading-screen h2 { margin: 4px 0 18px; font-size: 17px; font-weight: normal; opacity: 0.85; }
+
+#loader {
+   width: 70px;
+   height: 70px;
+   margin: 0 auto 18px;
+   position: relative;
+   border-radius: 50%;
+   border: 4px solid transparent;
+   border-top-color: #ffe1a0;
+   animation: spin var(--speed1) linear infinite;
+}
+
+#loader:before, #loader:after {
+   content: "";
+   position: absolute;
+   border-radius: 50%;
+   border: 4px solid transparent;
+}
+
+#loader:before { inset: 6px;  border-top-color: #e0a050; animation: spin var(--speed2) linear infinite; }
+#loader:after  { inset: 16px; border-top-color: #b0602a; animation: spin var(--speed3) linear infinite; }
+
+@keyframes spin {
+   0%   { transform: rotate(0deg); }
+   100% { transform: rotate(360deg); }
+}
+
+#carga {
+   height: 12px;
+   border-radius: 6px;
+   background: rgba(255, 255, 255, 0.15);
+   border: 1px solid rgba(255, 225, 160, 0.6);
+   overflow: hidden;
+}
+
+#carga .preenchimento {
+   width: 0%;
+   height: 100%;
+   background: linear-gradient(90deg, #b0602a, #ffd27a);
+   transition: width 0.2s;
+}
+
+#texto-carga {
+   font-family: Arial, Helvetica, sans-serif;
+   font-size: 12px;
+   min-height: 16px;
+   margin: 8px 0 16px;
+   opacity: 0.85;
+   white-space: nowrap;
+   overflow: hidden;
+   text-overflow: ellipsis;
+}
+
+#botao-start[disabled] {
+   opacity: 0.6;
+   cursor: wait;
+}
+
+#loading-screen .dica {
+   font-size: 14px;
+   margin: 16px 0 0;
+   opacity: 0.85;
+}

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+   <meta charset="utf-8">
+   <title>T3 - Castelo de Bodiam (FPAA)</title>
+
+   <link rel="shortcut icon" href="../favicon.ico">
+   <link rel="stylesheet" href="../html/resources/default.css">
+   <link rel="stylesheet" href="../html/resources/menuFirstPerson.css">
+   <link rel="stylesheet" href="T3.css">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+
+<body>
+   <!-- Import maps polyfill -- Remove this when import maps will be widely supported-->
+   <script async src="https://unpkg.com/es-module-shims@1.3.6/dist/es-module-shims.js"></script>
+   <script type="importmap">
+      {"imports": {"three": "../build/three.module.js"}}
+   </script>
+
+   <!-- TELA DE CARREGAMENTO: barra com o progresso real dos assets (texturas,
+        modelos e sons, via LoadingManager) e botão START liberado no final -->
+   <section id="loading-screen">
+      <div class="painel">
+         <h1>Castelo de Bodiam</h1>
+         <h2>First-Person Action-Adventure</h2>
+         <div id="loader"></div>
+         <div id="carga"><div class="preenchimento"></div></div>
+         <p id="texto-carga">Carregando...</p>
+         <button id="botao-start" disabled>Carregando...</button>
+         <p class="dica">Encontre as 4 chaves, coloque cada uma no pedestal da mesma cor e entre no portal.</p>
+      </div>
+   </section>
+
+   <!-- MIRA (crosshair): fixa no centro da tela. Controlada por cameraShooting.js. -->
+   <div id="crosshair">
+      <span class="ch-h"></span>
+      <span class="ch-v"></span>
+      <span class="ch-dot"></span>
+   </div>
+
+   <!-- Barra de recarga da besta (aparece logo abaixo da mira após cada disparo) -->
+   <div id="recarga"><div class="valor"></div></div>
+
+   <!-- HUD das chaves (preenchido por keys.js) -->
+   <div id="hud-chaves">
+      <div class="slots"></div>
+      <div class="texto"></div>
+   </div>
+
+   <!-- Barra de HP do jogador (controlada por jogo.js) -->
+   <div id="hp">
+      <div class="rotulo">HP</div>
+      <div class="barra"><div class="preenchimento"></div></div>
+   </div>
+
+   <!-- Flash vermelho quando o jogador é atingido -->
+   <div id="flash-dano"></div>
+
+   <!-- Telas de fim de jogo -->
+   <div id="tela-morte" class="tela-fim">
+      <h1>Você morreu</h1>
+      <p>Os guardiões do castelo foram mais fortes desta vez.</p>
+      <button class="botao-reiniciar">Reiniciar</button>
+   </div>
+   <div id="tela-vitoria" class="tela-fim">
+      <h1>Fim de jogo</h1>
+      <p>Você atravessou o portal e escapou do Castelo de Bodiam!</p>
+      <button class="botao-reiniciar">Jogar novamente</button>
+   </div>
+
+   <div id="webgl-output">
+      <script type="module" src="main.js"></script>
+   </div>
+</body>
+
+</html>

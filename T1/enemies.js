@@ -18,10 +18,24 @@
  *    - uma luz pontual colorida de baixa intensidade (fácil de identificar);
  *    - uma barra de energia (dois planos sempre virados para a câmera);
  *    - ao zerar o HP, desaparece com uma transição de opacidade e solta uma chave.
- *  Os inimigos só existem no turno da NOITE (ver setNoite()). Eles não atacam.
+ *  Os inimigos só existem no turno da NOITE (ver setNoite()).
  *
  *  Todos os materiais dos modelos são convertidos para MeshLambertMaterial
  *  (mantendo a textura), como pede o enunciado.
+ *
+ *  T3 - OS INIMIGOS ATIRAM
+ *    - Quando o jogador está PERTO (alcance de cada tipo) e À VISTA (nenhuma parede
+ *      no caminho), o inimigo para a patrulha e GIRA suavemente (animação) até ficar
+ *      de frente para ele. Só atira quando já está virado para o jogador.
+ *    - Projéteis relacionados ao tipo do inimigo:
+ *         slime  -> bolha de GOSMA verde (com gotas menores atrás);
+ *         dragão -> BOLA DE FOGO (núcleo amarelo + chama laranja translúcida).
+ *      Todos têm brilho próprio (parâmetro 'emissive' do material) e são bem mais
+ *      lentos que os dardos da besta (13-16 contra 75 unidades/s).
+ *    - Um projétil que acerta o jogador chama o callback 'aoAtingirJogador' (o dano
+ *      de 10% ou 1%, com o escudo, é calculado em jogo.js).
+ *    - Sons: disparo, dano e morte (sons posicionais, saem de onde está o inimigo).
+ *    - Cada inimigo solta a SUA chave (índice 'chave' em INSTANCIAS).
  * =====================================================================================
  */
 
@@ -34,26 +48,38 @@ import { ESCALA } from './environment.js';
 const CAMINHO_MODELOS = './assets/objects/';
 
 // Parâmetros de cada tipo de inimigo (medidas em unidades de MUNDO)
+//   alcance : distância máxima até o jogador para o inimigo reagir e atirar
+//   giro    : velocidade (rad/s) com que o inimigo vira para o jogador
+//   cadencia: tempo (s) entre dois disparos
+//   projetil: tipo, velocidade (unid./s) e raio do projétil
 const TIPOS = {
    slime: {
       arquivo: 'Slime', tamanho: 3.6, vida: 5, velocidade: 1.8,
-      flutua: false, corLuz: "rgb(120,255,110)"
+      flutua: false, corLuz: "rgb(120,255,110)",
+      alcance: 24, giro: 2.2, cadencia: 2.4,
+      projetil: { tipo: 'gosma', velocidade: 13, raio: 0.3 }
    },
    dragao: {
       arquivo: 'BlueDragon', tamanho: 4.4, vida: 3, velocidade: 3.2,
-      flutua: true, alturaVoo: 1.6, corLuz: "rgb(90,170,255)"
+      flutua: true, alturaVoo: 1.6, corLuz: "rgb(90,170,255)",
+      alcance: 32, giro: 3.0, cadencia: 1.9,
+      projetil: { tipo: 'fogo', velocidade: 16, raio: 0.34 }
    }
 };
+
+const MIRA_OK      = 0.12; // diferença máxima (rad) entre a frente do inimigo e o jogador para atirar
+const VIDA_PROJETIL = 7.0; // s até um projétil que não acertou nada sumir
 
 // Onde fica cada inimigo (coordenadas do CASTELO, multiplicadas por ESCALA).
 //   'linha'  : patrulha indo e voltando entre a e b
 //   'circulo': voa em círculo em volta do centro
 //   'chao'   : altura do piso sob o inimigo (onde a chave cai quando ele morre)
+//   'chave'  : índice da chave (cor/pedestal) que o inimigo solta ao morrer
 const INSTANCIAS = [
-   { tipo: 'dragao',   rota: 'linha',   a: [-39.6, 25, -22], b: [-39.6, 25, 22], chao: 25 }, // caminho de ronda oeste
-   { tipo: 'slime', rota: 'linha',   a: [-25, 0, -8],     b: [-25, 0, 8],     chao: 0 },  // dentro dos alojamentos
-   { tipo: 'dragao',   rota: 'circulo', centro: [0, 4, -18], raio: 7,            chao: 0 },  // pátio (voando)
-   { tipo: 'slime', rota: 'linha',   a: [-12, 0, -27],    b: [10, 0, -27],    chao: 0 }   // pátio norte
+   { tipo: 'dragao', rota: 'linha',   a: [-39.6, 25, -22], b: [-39.6, 25, 22], chao: 25, chave: 0 }, // caminho de ronda oeste
+   { tipo: 'slime',  rota: 'linha',   a: [-25, 0, -8],     b: [-25, 0, 8],     chao: 0,  chave: 1 }, // dentro dos alojamentos
+   { tipo: 'dragao', rota: 'circulo', centro: [0, 4, -18], raio: 7,            chao: 0,  chave: 2 }, // pátio (voando)
+   { tipo: 'slime',  rota: 'linha',   a: [-12, 0, -27],    b: [10, 0, -27],    chao: 0,  chave: 3 }  // pátio norte
 ];
 
 const BARRA = { largura: 2.0, altura: 0.2, borda: 0.05 };
@@ -62,14 +88,25 @@ const TEMPO_MORTE = 1.4; // duração do fade-out (s)
 export class SistemaDeInimigos {
    /**
     * @param {THREE.Scene} scene
-    * @param {Function} aoMorrer callback(posicaoDoChao) - usado para soltar a chave
+    * @param {Function} aoMorrer callback(posicaoDoChao, indiceDaChave) - solta a chave
+    * @param {Object} opcoes
+    *   opcoes.collision        sistema de colisão (visão do jogador e projéteis)
+    *   opcoes.sons             sistema de sons (sons.js)
+    *   opcoes.gerenciador      LoadingManager (tela de carregamento)
+    *   opcoes.aoAtingirJogador callback(projetil) chamado quando um projétil acerta o jogador
     */
-   constructor(scene, aoMorrer) {
+   constructor(scene, aoMorrer, opcoes = {}) {
       this.scene    = scene;
       this.aoMorrer = aoMorrer;
+      this.collision = opcoes.collision;
+      this.sons      = opcoes.sons || null;
+      this.gerenciador = opcoes.gerenciador;
+      this.aoAtingirJogador = opcoes.aoAtingirJogador || (() => {});
       this.inimigos = [];
+      this.projeteis = [];
       this.noite    = false;
       this.carregado = false;
+      this._criarRecursosProjeteis();
 
       // Geometrias/materiais compartilhados das barras de vida.
       // O preenchimento tem a origem na borda ESQUERDA: escalar em X "esvazia"
@@ -85,11 +122,11 @@ export class SistemaDeInimigos {
    // ---------------------------------------------------------------------------
    _carregarOBJ(nome) {
       return new Promise((resolve, reject) => {
-         const mtlLoader = new MTLLoader();
+         const mtlLoader = new MTLLoader(this.gerenciador);
          mtlLoader.setPath(CAMINHO_MODELOS);
          mtlLoader.load(nome + '.mtl', (materiais) => {
             materiais.preload();
-            const objLoader = new OBJLoader();
+            const objLoader = new OBJLoader(this.gerenciador);
             objLoader.setMaterials(materiais);
             objLoader.setPath(CAMINHO_MODELOS);
             objLoader.load(nome + '.obj', resolve, undefined, reject);
@@ -183,7 +220,12 @@ export class SistemaDeInimigos {
          sentido: 1,
          tempo: Math.random() * 10, // fase das animações
          flash: 0,
-         morrendo: false, tMorte: 0, removido: false
+         morrendo: false, tMorte: 0, removido: false,
+         // T3 - combate
+         alerta: false,             // jogador perto e à vista: parou para atirar
+         recargaTiro: 1 + Math.random(),
+         tempoVisao: Math.random() * 0.3, // próximo teste de linha de visão
+         temVisao: false
       };
       // Posição inicial
       this._posicionar(ini, 0);
@@ -231,11 +273,45 @@ export class SistemaDeInimigos {
       if (ini.morrendo) return;
       ini.vida = Math.max(0, ini.vida - 1);
       ini.flash = 1;
+      // Atingido, o inimigo reage na hora (mesmo que o jogador esteja longe)
+      ini.alerta = true;
       if (ini.vida === 0) {
          ini.morrendo = true;
          ini.tMorte = 0;
          for (const m of ini.materiais) { m.transparent = true; m.depthWrite = false; }
+         this._som('inimigoMorte', ini);
+      } else {
+         this._som('inimigoAtingido', ini);
       }
+   }
+
+   _som(nome, ini) {
+      if (this.sons) this.sons.tocarEm(nome, ini.raiz.position);
+   }
+
+   /** Volta todos os inimigos ao estado inicial e remove os projéteis (reinício). */
+   reiniciar() {
+      for (const ini of this.inimigos) {
+         if (ini.removido) this.scene.add(ini.raiz);
+         ini.removido = false;
+         ini.morrendo = false;
+         ini.tMorte = 0;
+         ini.vida = ini.vidaMax;
+         ini.flash = 0;
+         ini.alerta = false;
+         ini.recargaTiro = 1 + Math.random();
+         ini.t = Math.random();
+         ini.sentido = 1;
+         ini.corpo.position.set(0, 0, 0);
+         ini.corpo.rotation.set(0, 0, 0);
+         for (const m of ini.materiais) { m.opacity = 1; m.transparent = false; m.depthWrite = true; }
+         ini.matBarra.opacity = 1;
+         ini.matFundo.opacity = 0.85;
+         this._posicionar(ini, 0);
+      }
+      for (const p of this.projeteis) this.scene.remove(p.malha);
+      this.projeteis = [];
+      this.setNoite(this.noite);
    }
 
    get vivos() {
@@ -292,15 +368,24 @@ export class SistemaDeInimigos {
    /**
     * @param {number} delta
     * @param {THREE.Camera} camera câmera ativa (para as barras ficarem de frente)
+    * @param {Object} jogador { pos: posição dos pés, altura, raio } (alvo dos disparos)
     */
-   update(delta, camera) {
+   update(delta, camera, jogador) {
       if (!this.carregado) return;
+
+      this._atualizarProjeteis(delta, jogador);
 
       for (const ini of this.inimigos) {
          if (ini.removido) continue;
          ini.tempo += delta;
 
-         if (!ini.morrendo) this._posicionar(ini, delta);
+         if (!ini.morrendo) {
+            this._atualizarAlerta(ini, delta, jogador);
+            // Em alerta o inimigo PARA de patrulhar (delta 0: só a flutuação/balanço
+            // continuam) e vira para o jogador; senão segue a patrulha normal
+            this._posicionar(ini, ini.alerta ? 0 : delta);
+            if (ini.alerta) this._mirarEAtirar(ini, delta, jogador);
+         }
 
          // Barra de energia: sempre virada para a câmera (a raiz não gira, então
          // basta copiar a orientação da câmera)
@@ -332,10 +417,181 @@ export class SistemaDeInimigos {
                // A chave aparece no chão onde o inimigo estava
                const chao = ini.raiz.position.clone();
                chao.y = ini.def.chao * ESCALA;
-               this.aoMorrer(chao);
+               this.aoMorrer(chao, ini.def.chave);
             }
          }
          ini.luz.intensity = intensidadeLuz;
+      }
+   }
+
+   // ---------------------------------------------------------------------------
+   // T3 - COMBATE: ALERTA, MIRA E DISPARO
+   // ---------------------------------------------------------------------------
+
+   /** Centro do corpo do inimigo (origem dos disparos e da linha de visão). */
+   _centro(ini, alvo = new THREE.Vector3()) {
+      alvo.copy(ini.raiz.position);
+      alvo.y += ini.altura * 0.5;
+      return alvo;
+   }
+
+   /** Peito do jogador (para onde os inimigos miram). */
+   _peito(jogador, alvo = new THREE.Vector3()) {
+      alvo.copy(jogador.pos);
+      alvo.y += jogador.altura * 0.6;
+      return alvo;
+   }
+
+   /**
+    * Linha de visão: amostra pontos no segmento inimigo -> jogador e verifica se
+    * algum está dentro de uma parede (mesmo teste de colisão usado pelos dardos).
+    */
+   _temVisao(de, ate) {
+      const dir = new THREE.Vector3().subVectors(ate, de);
+      const dist = dir.length();
+      dir.divideScalar(dist);
+      const p = new THREE.Vector3();
+      // começa um pouco fora do corpo do inimigo e termina antes do jogador
+      for (let d = 1.6; d < dist - 1.0; d += 1.2) {
+         p.copy(de).addScaledVector(dir, d);
+         if (this.collision.sphereCollision(p, 0.12) !== null) return false;
+      }
+      return true;
+   }
+
+   /** Decide se o inimigo entra (ou sai) do estado de alerta. */
+   _atualizarAlerta(ini, delta, jogador) {
+      if (!this.noite || !jogador) { ini.alerta = false; return; }
+      const centro = this._centro(ini), peito = this._peito(jogador);
+      const dist = centro.distanceTo(peito);
+
+      // A linha de visão é testada algumas vezes por segundo (não a cada quadro)
+      ini.tempoVisao -= delta;
+      if (ini.tempoVisao <= 0) {
+         ini.tempoVisao = 0.3;
+         ini.temVisao = dist < ini.tipo.alcance && this._temVisao(centro, peito);
+      }
+      // Sai do alerta com uma folga de distância (evita ficar alternando na borda)
+      if (ini.alerta) ini.alerta = dist < ini.tipo.alcance * 1.25 && ini.temVisao;
+      else            ini.alerta = dist < ini.tipo.alcance && ini.temVisao;
+   }
+
+   /** Gira o inimigo (com animação) para o jogador e atira quando estiver de frente. */
+   _mirarEAtirar(ini, delta, jogador) {
+      const p = ini.raiz.position;
+      const alvo = Math.atan2(jogador.pos.x - p.x, jogador.pos.z - p.z);
+      let diff = alvo - ini.corpo.rotation.y;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));           // menor ângulo
+      const passo = ini.tipo.giro * delta;                         // velocidade angular limitada
+      ini.corpo.rotation.y += THREE.MathUtils.clamp(diff, -passo, passo);
+      if (ini.tipo.flutua) ini.corpo.rotation.z = THREE.MathUtils.lerp(ini.corpo.rotation.z, 0, Math.min(1, 4 * delta));
+
+      ini.recargaTiro -= delta;
+      if (Math.abs(diff) < MIRA_OK && ini.recargaTiro <= 0 && ini.temVisao) {
+         ini.recargaTiro = ini.tipo.cadencia * (0.85 + Math.random() * 0.3);
+         this._atirar(ini, jogador);
+      }
+   }
+
+   _criarRecursosProjeteis() {
+      // Geometrias e materiais compartilhados. Todos com 'emissive' (brilho próprio).
+      this.geoEsfera = new THREE.SphereGeometry(1, 16, 12);
+      this.matGosma = new THREE.MeshPhongMaterial({
+         color: "rgb(90,230,80)", emissive: "rgb(40,200,40)", emissiveIntensity: 1.3,
+         specular: "rgb(220,255,220)", shininess: 80, transparent: true, opacity: 0.9
+      });
+      this.matFogoNucleo = new THREE.MeshLambertMaterial({
+         color: "rgb(255,230,120)", emissive: "rgb(255,190,60)", emissiveIntensity: 1.6
+      });
+      this.matFogoChama = new THREE.MeshLambertMaterial({
+         color: "rgb(255,110,20)", emissive: "rgb(255,80,0)", emissiveIntensity: 1.4,
+         transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending
+      });
+   }
+
+   /** Cria a malha do projétil de acordo com o tipo do inimigo. */
+   _malhaProjetil(def) {
+      const g = new THREE.Group();
+      if (def.tipo === 'gosma') {
+         const bolha = new THREE.Mesh(this.geoEsfera, this.matGosma);
+         bolha.scale.setScalar(def.raio);
+         g.add(bolha);
+         // gotas menores "escorrendo" atrás da bolha principal (-Z local = frente)
+         for (let i = 1; i <= 2; i++) {
+            const gota = new THREE.Mesh(this.geoEsfera, this.matGosma);
+            gota.scale.setScalar(def.raio * (0.55 - i * 0.15));
+            gota.position.z = def.raio * (1.0 + i * 0.9);
+            g.add(gota);
+         }
+      } else {
+         const nucleo = new THREE.Mesh(this.geoEsfera, this.matFogoNucleo);
+         nucleo.scale.setScalar(def.raio * 0.6);
+         const chama = new THREE.Mesh(this.geoEsfera, this.matFogoChama);
+         chama.scale.set(def.raio, def.raio, def.raio * 1.7);   // chama alongada para trás
+         chama.position.z = def.raio * 0.4;
+         g.add(nucleo, chama);
+         g.userData.chama = chama;
+      }
+      g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
+      return g;
+   }
+
+   _atirar(ini, jogador) {
+      const def = ini.tipo.projetil;
+      // Sai da frente do inimigo, na altura do meio do corpo
+      const origem = this._centro(ini);
+      const frente = new THREE.Vector3(Math.sin(ini.corpo.rotation.y), 0, Math.cos(ini.corpo.rotation.y));
+      origem.addScaledVector(frente, ini.raioAcerto * 0.9);
+
+      const dir = this._peito(jogador).sub(origem).normalize();
+      const malha = this._malhaProjetil(def);
+      malha.position.copy(origem);
+      malha.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
+      this.scene.add(malha);
+
+      this.projeteis.push({ malha, def, vel: dir.multiplyScalar(def.velocidade), tempo: 0 });
+      this._som('inimigoDisparo', ini);
+   }
+
+   _removerProjetil(i) {
+      this.scene.remove(this.projeteis[i].malha);
+      this.projeteis.splice(i, 1);
+   }
+
+   /** Move os projéteis e testa colisão com o jogador e com o cenário. */
+   _atualizarProjeteis(delta, jogador) {
+      const pos = new THREE.Vector3();
+      for (let i = this.projeteis.length - 1; i >= 0; i--) {
+         const pr = this.projeteis[i];
+         pr.tempo += delta;
+
+         // pequena animação: gosma "pulsa", fogo tremula
+         const s = 1 + Math.sin(pr.tempo * 25) * 0.08;
+         pr.malha.scale.set(s, s, 1 / s);
+         if (pr.malha.userData.chama) pr.malha.userData.chama.material.opacity = 0.45 + Math.random() * 0.2;
+
+         // Sub-passos para não "atravessar" o jogador ou paredes finas
+         const nSub = Math.max(1, Math.ceil(pr.vel.length() * delta / 0.3));
+         let fim = pr.tempo > VIDA_PROJETIL;
+         for (let k = 0; k < nSub && !fim; k++) {
+            pr.malha.position.addScaledVector(pr.vel, delta / nSub);
+            pos.copy(pr.malha.position);
+
+            // 1) Jogador: cilindro vertical (pés em jogador.pos)
+            if (jogador) {
+               const dx = pos.x - jogador.pos.x, dz = pos.z - jogador.pos.z;
+               const r = jogador.raio + pr.def.raio;
+               if (dx * dx + dz * dz < r * r && pos.y > jogador.pos.y - pr.def.raio &&
+                   pos.y < jogador.pos.y + jogador.altura + pr.def.raio) {
+                  this.aoAtingirJogador(pr);
+                  fim = true;
+                  break;
+               }
+            }
+            // 2) Cenário
+            if (this.collision.sphereCollision(pos, pr.def.raio * 0.5) !== null) fim = true;
+         }
+         if (fim) this._removerProjetil(i);
       }
    }
 }

@@ -14,7 +14,11 @@
  *    - luz direcional de preenchimento, mais fraca, na direção aproximadamente
  *      oposta à principal e sem sombra que só clareia as faces que ficariam pretas;
  *    - luz ambiente HemisphereLight bem fraca, para o céu/chão.
- *      Um disco emissivo do sol ou da lua é desenhado no céu, na direção da luz principal.
+ *
+ *  T3: o céu agora é uma SKYSPHERE ANIMADA com shader (ver ceu.js), uma para o dia
+ *  e outra para a noite. O Sol/Lua passou a ser desenhado pelo próprio shader do
+ *  céu, na direção da luz principal (antes era uma esfera emissiva). A mesma
+ *  direção também é passada para o shader da água (brilho do Sol/Lua na água).
  *
  *  sombras - qualidade x desempenho:
  *    - A da sombra cobre só o castelo onde há objetos que
@@ -26,6 +30,7 @@
 
 import * as THREE from 'three';
 import { ESCALA } from './environment.js';
+import { Ceu } from './ceu.js';
 
 // Configuração de cada horário.
 // elevacao/azimute: direção de onde vem a luz principal em graus
@@ -40,7 +45,7 @@ const HORARIOS = {
       principal: { cor: "rgb(255,244,226)", intensidade: 2.7, elevacao: 58, azimute: 145 },
       preench:   { cor: "rgb(180,200,255)", intensidade: 0.55 },
       ambiente:  { ceu: "rgb(200,220,255)", chao: "rgb(110,100,80)", intensidade: 0.75 },
-      astro:     { cor: "rgb(255,240,190)", raio: 22 }
+      agua:      { sol: "rgb(255,250,235)", cor: 0x1d4038 }
    },
    noite: {
       nome: 'Noite (18h)',
@@ -48,12 +53,11 @@ const HORARIOS = {
       principal: { cor: "rgb(150,170,255)", intensidade: 1.15, elevacao: 45, azimute: 215 },
       preench:   { cor: "rgb(80,90,150)",   intensidade: 0.3 },
       ambiente:  { ceu: "rgb(70,82,140)",   chao: "rgb(25,25,38)",   intensidade: 0.7 },
-      astro:     { cor: "rgb(225,232,255)", raio: 14 }
+      agua:      { sol: "rgb(150,165,220)", cor: 0x0b1a22 }
    }
 };
 
 const DIST_LUZ   = 260;            // distância da luz principal até o alvo
-const DIST_ASTRO = 900;            // distância do disco do Sol/Lua
 const SOMBRA_LADO = 100 * ESCALA;  // metade do lado do frustum da sombra
 
 export class SistemaDeIluminacao {
@@ -94,11 +98,11 @@ export class SistemaDeIluminacao {
       this.ambiente = new THREE.HemisphereLight(0xffffff, 0x000000, 1);
       scene.add(this.ambiente);
 
-      // --- Sol / Lua disco emissivo no céu, não recebe nem projeta sombra
+      // --- T3: céus animados (dia e noite), com o Sol/Lua desenhado no shader
 
-      this.matAstro = new THREE.MeshLambertMaterial({ color: 0x000000, emissive: 0xffffff, fog: false });
-      this.astro = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), this.matAstro);
-      scene.add(this.astro);
+      this.ceu = new Ceu(scene);
+      this.agua = null;                     // shader da água (ver setAgua)
+      this.direcao = new THREE.Vector3();   // direção de onde vem a luz principal
 
       scene.fog = new THREE.Fog(0xffffff, 100, 1000);
 
@@ -107,6 +111,17 @@ export class SistemaDeIluminacao {
    }
 
    get nomeHorario() { return HORARIOS[this.noite ? 'noite' : 'dia'].nome; }
+
+   /** Liga a água (shader) ao sistema: o brilho nela segue o Sol/Lua. */
+   setAgua(agua) {
+      this.agua = agua;
+      this._aplicar();
+   }
+
+   /** Animação do céu (chamado a cada quadro). */
+   update(delta, camera) {
+      this.ceu.update(delta, camera);
+   }
 
    /** Registra uma função chamada sempre que o horário muda. */
 
@@ -145,9 +160,17 @@ export class SistemaDeIluminacao {
       this.scene.fog.near = h.neblina[0];
       this.scene.fog.far  = h.neblina[1];
 
-      this.matAstro.emissive.set(h.astro.cor);
-      this.astro.scale.setScalar(h.astro.raio);
-      this.astro.position.copy(dir).multiplyScalar(DIST_ASTRO);
+      // Céu do horário (o Sol/Lua do shader fica na direção da luz principal)
+      this.direcao.copy(dir);
+      this.ceu.setNoite(this.noite, dir);
+
+      // Água: direção e cor do brilho especular, e cor da água
+      if (this.agua) {
+         const u = this.agua.material.uniforms;
+         u.sunDirection.value.copy(dir);
+         u.sunColor.value.set(h.agua.sol);
+         u.waterColor.value.set(h.agua.cor);
+      }
 
       for (const fn of this.ouvintes) fn(this.noite);
    }

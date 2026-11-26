@@ -1,8 +1,10 @@
 
 import * as THREE from 'three';
-import { setDefaultMaterial } from '../libs/util/util.js';
 import { CSG } from '../libs/other/CSGMesh.js';
+import { Water } from '../build/jsm/objects/Water.js';   // shader de água (mesmo do exemplo exampleShaderWater)
+import { mergeGeometries } from '../build/jsm/utils/BufferGeometryUtils.js';
 import { STEP_HEIGHT } from './collision.js';
+import { materiais, uvCaixa, uvCilindro, uvCilindricoCSG, carregarTextura, TEX_REPO } from './textures.js';
 
 // =====================================================================================
 // DIMENSÕES GERAIS DO CASTELO
@@ -54,9 +56,27 @@ const ILHA = { x0: -62, x1: 62, z0: -60, z1: 62, yBase: -6 };
 const ACESSO = { yTopo: -0.2, yAreia: -0.08 };
 const ATERRO = { meiaLargura: 6.5 };   // aterro entre a ilha do castelo e o octógono
 
+// T3 - MUNDO EXTERNO como uma matriz 3x3 de células quadradas.
+// A célula CENTRAL contém o castelo, a água (fosso/lago) e o acesso (ponte,
+// octógono e passadiço). As outras 8 células formam o PLANO BASE (gramado), por
+// onde passa o caminho externo com as árvores.
+export const CELULA = { meia: 150 };             // célula central: [-150,150] x [-150,150]
+export const MUNDO  = { meia: 3 * CELULA.meia }; // mundo inteiro:  [-450,450] x [-450,450]
+
+// Caminho externo (trilha de areia sobre o gramado, em unidades do castelo):
+//  - SAÍDA: continua o passadiço do octógono para o oeste até a borda do mundo;
+//  - ANEL: contorna toda a parte com água, a 'distAgua' da margem.
+export const CAMINHO_EXTERNO = {
+   largura: 7,
+   zSaida: -100,                       // mesmo z do octógono/passadiço
+   anel: CELULA.meia + 12              // linha central do anel em volta da água
+};
+
 // Escotilha circular do portal (interior do castelo, ver interior.js).
 // O poço sob a escotilha é recortado da ilha via CSG nesta função.
-export const ESCOTILHA = { x: 0, z: 20, raio: 3.0, profundidade: 2.2 };
+// T3: profundidade reduzida de 2.2 para 1.8 - com 2.2 o fundo do portal ficava
+// ABAIXO do plano da água (y = -2) e a água aparecia dentro do poço.
+export const ESCOTILHA = { x: 0, z: 20, raio: 3.0, profundidade: 1.8 };
 
 // Padrão de degrau usado nas duas escadas internas do castelo (mesma
 // proporção de SUBIDA nas duas - o piso/profundidade de cada uma é calculado
@@ -141,23 +161,31 @@ export function createCastle(scene, collision) {
    // ----------------------------------------------------------------------------
    // MATERIAIS
    // ----------------------------------------------------------------------------
-   const matPedra    = setDefaultMaterial("rgb(248, 217, 163)"); // muralhas, alvenaria da portaria e moldura do portão
-   const matPedraEsc = setDefaultMaterial("rgb(255, 234, 197)"); // torres (canto/quadradas), cordão decorativo, calçada e corpo do poço
-   const matAmeia    = setDefaultMaterial("rgb(255, 220, 160)"); // merlões (muralhas, torres e terraços)
-   const matDegrau   = setDefaultMaterial("rgb(140,134,124)"); // degraus e muretas das escadas
-   const matPredio   = setDefaultMaterial("rgb(176,168,152)"); // paredes/lajes das duas construções internas
-   const matTelhado  = setDefaultMaterial("rgb(122,62,48)");   // telhado do poço
-   const matMadeira  = setDefaultMaterial("rgb(104,66,38)");   // folhas de porta, mobiliário (caixotes/barris) e estrutura do poço
-   const matFerro    = setDefaultMaterial("rgb(62, 62, 68)");    // grade do portão e travessas de reforço das portas de madeira
-   const matVao      = setDefaultMaterial("rgb(53, 42, 30)");    // aberturas escuras: fundo das seteiras, janelas, vãos decorativos e interior do poço
-   const matGrama    = setDefaultMaterial("rgb(98,142,72)");     // ilha do castelo e gramado do acesso
-   const matGramaAc  = setDefaultMaterial("rgb(110,150,78)");    // gramado do acesso (verde um pouco mais claro que a ilha)
-   const matAreia    = setDefaultMaterial("rgb(222,196,140)");   // trilha de areia do acesso
-   const matAgua     = setDefaultMaterial("rgb(58,104,148)");    // plano base (água do fosso)
-   const matArrimo   = setDefaultMaterial("rgb(122,98,72)");     // muro de arrimo de pedra nas laterais do aterro
-   const matRuina    = setDefaultMaterial("rgb(178,150,108)");   // pedra envelhecida da barbacã
+   // T3: todos os materiais agora são TEXTURIZADOS (ver textures.js). Os nomes
+   // foram mantidos, então o restante da modelagem não precisou mudar.
+   //  - pedra do castelo (muralhas, torres, pórtico): arenito em blocos + normal map;
+   //  - construções internas/escadas: pedra cinza rústica + normal map;
+   //  - madeira (portas, barris, poço), caixotes, ferro, grama, areia, calçada.
+   const M = materiais();
+   const matPedra    = M.pedra;       // muralhas, alvenaria da portaria e moldura do portão
+   const matPedraEsc = M.pedraEsc;    // torres (canto/quadradas), cordão decorativo e brocal do poço
+   const matAmeia    = M.ameia;       // merlões (muralhas, torres e terraços)
+   const matDegrau   = M.degrau;      // degraus e muretas das escadas
+   const matPredio   = M.predio;      // paredes/lajes das duas construções internas
+   const matTelhado  = M.telhado;     // telhado do poço (tábuas)
+   const matMadeira  = M.madeira;     // folhas de porta, barris e estrutura do poço
+   const matCaixote  = M.caixote;     // caixotes (imagem do caixote inteira em cada face)
+   const matFerro    = M.ferro;       // grade do portão e travessas de reforço das portas
+   const matVao      = M.vao;         // aberturas escuras: fundo das seteiras, janelas e interior do poço
+   const matGrama    = M.grama;       // ilha do castelo
+   const matGramaAc  = M.gramaAcesso; // gramado do acesso e plano base
+   const matAreia    = M.areia;       // trilhas de areia
+   const matCalcada  = M.calcada;     // calçada do pátio
+   const matArrimo   = M.arrimo;      // muro de arrimo de pedra nas laterais do aterro
+   const matAssoalho = M.assoalho;    // T3: piso de tábuas dentro dos alojamentos
 
    const doors = []; // portas animadas criadas ao longo da modelagem
+   let agua = null;  // malha da água (shader), criada em construirIlhaEAcesso()
 
    // ============================================================================
    // FERRAMENTAS DE CONSTRUÇÃO
@@ -176,11 +204,14 @@ export function createCastle(scene, collision) {
     * Devolve uma BoxGeometry para as dimensões dadas, reaproveitando do cache
     * quando já existe uma peça igual (mesma largura/altura/profundidade).
     */
-   function geometriaBox(largura, altura, profundidade) {
-      const chave = `${largura.toFixed(6)}|${altura.toFixed(6)}|${profundidade.toFixed(6)}`;
+   function geometriaBox(largura, altura, profundidade, uvOriginal = false) {
+      const chave = `${largura.toFixed(6)}|${altura.toFixed(6)}|${profundidade.toFixed(6)}|${uvOriginal}`;
       let geo = geoCacheBox.get(chave);
       if (!geo) {
          geo = new THREE.BoxGeometry(largura, altura, profundidade);
+         // T3: UVs em unidades do castelo (a textura não estica com o tamanho
+         // da peça). Os caixotes mantêm as UVs originais (0..1 em cada face).
+         if (!uvOriginal) uvCaixa(geo);
          geoCacheBox.set(chave, geo);
       }
       return geo;
@@ -194,7 +225,7 @@ export function createCastle(scene, collision) {
       const chave = `${raio.toFixed(6)}|${altura.toFixed(6)}|${lados}`;
       let geo = geoCacheCil.get(chave);
       if (!geo) {
-         geo = new THREE.CylinderGeometry(raio, raio, altura, lados);
+         geo = uvCilindro(new THREE.CylinderGeometry(raio, raio, altura, lados), raio);
          geoCacheCil.set(chave, geo);
       }
       return geo;
@@ -208,12 +239,12 @@ export function createCastle(scene, collision) {
     * @param {number} x0,x1 limites mínimo/máximo no eixo X
     * @param {number} y0,y1 limites mínimo/máximo no eixo Y (altura)
     * @param {number} z0,z1 limites mínimo/máximo no eixo Z
-    * @param {THREE.Material} material material (sempre criado via setDefaultMaterial)
+    * @param {THREE.Material} material material texturizado (ver textures.js)
     * @param {boolean} colide se false, é apenas decoração (não entra na colisão)
     * @returns {THREE.Mesh} a malha criada (já adicionada ao grupo "castelo")
     */
    function bloco(x0, x1, y0, y1, z0, z1, material, colide = true) {
-      const geo = geometriaBox(x1 - x0, y1 - y0, z1 - z0);
+      const geo = geometriaBox(x1 - x0, y1 - y0, z1 - z0, material?.userData?.uvOriginal === true);
       const mesh = new THREE.Mesh(geo, material);
       mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
       castelo.add(mesh);
@@ -228,7 +259,7 @@ export function createCastle(scene, collision) {
     * @param {number} altura altura total do cilindro
     * @param {number} x,z centro do cilindro no plano horizontal
     * @param {number} yBase base do cilindro
-    * @param {THREE.Material} material material (sempre criado via setDefaultMaterial)
+    * @param {THREE.Material} material material texturizado (ver textures.js)
     * @param {boolean} colide se false, é apenas decoração (não entra na colisão)
     * @param {number} lados nº de segmentos radiais (suavidade do cilindro)
     * @returns {THREE.Mesh} a malha criada (já adicionada ao grupo "castelo")
@@ -245,10 +276,6 @@ export function createCastle(scene, collision) {
       return mesh;
    }
 
-   // Meia lua de raio 1 e espessura 1, compartilhada por todas as peças: cada
-   // malha só ajusta a escala (o mesmo truque do cache de caixas/cilindros).
-   const geoMeiaLuaUnitaria = geometriaMeiaLua(1, 1);
-
    /**
     * Cria uma peça em MEIA LUA a partir dos seus LIMITES, no mesmo padrão de
     * bloco(): a meia lua ocupa exatamente a caixa [x0,x1] x [y0,y1] x [z0,z1].
@@ -261,7 +288,7 @@ export function createCastle(scene, collision) {
     * @param {number} x0,x1 limites mínimo/máximo no eixo X
     * @param {number} y0,y1 base (lado reto) e topo do arco
     * @param {number} z0,z1 limites mínimo/máximo no eixo Z
-    * @param {THREE.Material} material material (sempre criado via setDefaultMaterial)
+    * @param {THREE.Material} material material texturizado (ver textures.js)
     * @param {boolean} colide se false, é apenas decoração (não entra na colisão)
     * @returns {THREE.Mesh} a malha criada (já adicionada ao grupo "castelo")
     */
@@ -270,9 +297,12 @@ export function createCastle(scene, collision) {
       const largura    = espessuraEmX ? (z1 - z0) : (x1 - x0); // diâmetro do arco
       const espessura  = espessuraEmX ? (x1 - x0) : (z1 - z0);
 
-      const mesh = new THREE.Mesh(geoMeiaLuaUnitaria, material);
-      // Escala aplicada antes da rotação: x = diâmetro, y = altura, z = espessura
-      mesh.scale.set(largura / 2, y1 - y0, espessura);
+      // T3: a geometria é criada no tamanho real (e não mais escalada a partir de
+      // uma meia lua unitária) para as UVs da textura ficarem em unidades do castelo.
+      const geo = uvCaixa(geometriaMeiaLua(largura / 2, espessura));
+      const mesh = new THREE.Mesh(geo, material);
+      // Se a altura for diferente do raio, o arco vira meia elipse
+      mesh.scale.set(1, (y1 - y0) / (largura / 2), 1);
       // Espessura em X: gira 90° para o arco ficar ao longo de Z
       if (espessuraEmX) mesh.rotation.y = Math.PI / 2;
       mesh.position.set((x0 + x1) / 2, y0, (z0 + z1) / 2);
@@ -482,7 +512,7 @@ export function createCastle(scene, collision) {
     * Cria uma malha a partir de um sólido CSG base menos uma lista de cortes.
     * Os cortes são unidos antes (uma única subtração é mais barata que várias).
     */
-   function malhaCSG(base, cortes, material) {
+   function malhaCSG(base, cortes, material, eixoCilindro = null) {
       let resultado = base;
       if (cortes.length > 0) {
          let ferramenta = cortes[0];
@@ -490,6 +520,10 @@ export function createCastle(scene, collision) {
          resultado = base.subtract(ferramenta);
       }
       const mesh = CSG.toMesh(resultado, new THREE.Matrix4(), material);
+      // T3: UVs em unidades do castelo. Em sólidos cilíndricos (torres) a textura
+      // "abraça" a parede curva; nos demais, projeção de caixa.
+      if (eixoCilindro) uvCilindricoCSG(mesh.geometry, eixoCilindro.x, eixoCilindro.z, eixoCilindro.raio);
+      else              uvCaixa(mesh.geometry);
       castelo.add(mesh);
       return mesh;
    }
@@ -764,7 +798,7 @@ export function createCastle(scene, collision) {
                              -Math.cos(ang), -Math.sin(ang), 1.2, true));
       }
 
-      malhaCSG(corpo, cortes, matPedraEsc);
+      malhaCSG(corpo, cortes, matPedraEsc, { x: cx, z: cz, raio: R });
 
       // Cornija saliente no topo (decorativa)
       cilindro(R + 0.7, 0.8, cx, Htor - 0.6, cz, matPedra, false);
@@ -985,6 +1019,8 @@ export function createCastle(scene, collision) {
 
       // Laje do terraço
       bloco(x0, x1, H, lajeTopo, z0, z1, matPredio);
+      // T3: piso interno de tábuas (decorativo: o chão de colisão é a ilha)
+      bloco(x0 + esp, x1 - esp, 0, 0.04, z0 + esp, z1 - esp, matAssoalho, false);
 
       // Parapeito do terraço. A fileira norte só cobre até a abertura onde a
       // escada externa chega (calculada acima) - dali até o canto (x1) fica
@@ -1013,9 +1049,9 @@ export function createCastle(scene, collision) {
       rampaInvisivel(paramEscadaAlojamento);
 
       // Mobiliário simples no interior (caixotes)
-      bloco(-32, -30, 0, 1.2, -9, -7, matMadeira);
-      bloco(-32, -30.4, 1.2, 2.4, -8.6, -7.4, matMadeira);
-      bloco(-31, -29, 0, 1.2, 6, 8, matMadeira);
+      bloco(-32, -30, 0, 1.2, -9, -7, matCaixote);
+      bloco(-32, -30.4, 1.2, 2.4, -8.6, -7.4, matCaixote);
+      bloco(-31, -29, 0, 1.2, 6, 8, matCaixote);
 
       // ---------------------------------------------------------------------
       // PORTA 2: duas folhas de madeira que GIRAM para dentro
@@ -1066,6 +1102,8 @@ export function createCastle(scene, collision) {
       // Laje do terraço e ameias em volta. A fileira sul só cobre a partir da
       // abertura onde a escada externa chega (calculada acima) até o canto leste.
       bloco(x0, x1, H, lajeTopo, z0, z1, matPredio);
+      // T3: piso interno de lajes de pedra (decorativo: o chão de colisão é a ilha)
+      bloco(x0 + esp, x1 - esp, 0, 0.04, z0 + esp, z1 - esp, matCalcada, false);
       const e = 0.7, ay = lajeTopo + MERLAO.altura;
       const aberturaMenagem = chegadaMenagem + 4;
       fileiraDeMerloes('x', z0, z0 + e, x0, x1, lajeTopo, ay, matAmeia);
@@ -1150,9 +1188,9 @@ export function createCastle(scene, collision) {
       // Calçada ligando o portão às duas construções. Ela é interrompida na
       // praça circular da escotilha do portal (ver interior.js).
       const raioPraca = 8;
-      bloco(-3, 3, 0, 0.15, -38, ESCOTILHA.z - raioPraca + 0.5, matPedraEsc, false);
-      bloco(-3, 3, 0, 0.15, ESCOTILHA.z + raioPraca - 0.5, 38, matPedraEsc, false);
-      bloco(-16, 14, 0, 0.15, -3, 3, matPedraEsc, false);
+      bloco(-3, 3, 0, 0.15, -38, ESCOTILHA.z - raioPraca + 0.5, matCalcada, false);
+      bloco(-3, 3, 0, 0.15, ESCOTILHA.z + raioPraca - 0.5, 38, matCalcada, false);
+      bloco(-16, 14, 0, 0.15, -3, 3, matCalcada, false);
 
       // Poço no centro-sul do pátio
       construirPoco();
@@ -1164,8 +1202,8 @@ export function createCastle(scene, collision) {
          cilindro(0.7, 1.5, -35.5, 0, 2 + i * 2.2, matMadeira, true, 14);
       }
       // Caixotes perto da torre de menagem
-      bloco(8, 10, 0, 1.6, 14, 16, matMadeira);
-      bloco(10, 11.6, 0, 1.2, 14.4, 16, matMadeira);
+      bloco(8, 10, 0, 1.6, 14, 16, matCaixote);
+      bloco(10, 11.6, 0, 1.2, 14.4, 16, matCaixote);
    }
    /** Poço com brocal de pedra, tampo escuro (efeito de buraco), guarda-mão de madeira e telhado. */
    function construirPoco(){
@@ -1198,8 +1236,29 @@ export function createCastle(scene, collision) {
       meiaLua(-6,  -4, 10, 12, -80, -75, matPedra);
    }
    function construirIlhaEAcesso() {
-      // --- Plano base: água ------------------------------------------------------
-      const agua = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), matAgua);
+      // --- Água (T3: SHADER DE ÁGUA) -------------------------------------------------
+      // Usa a classe Water do three.js (build/jsm/objects/Water.js), a mesma do
+      // exemplo examples/exampleShaderWater.js. Em resumo, o shader:
+      //   - renderiza a cena "espelhada" pelo plano da água em uma textura
+      //     (reflexo do céu, do castelo e das árvores);
+      //   - perturba as coordenadas dessa textura com um normal map de ondas
+      //     (waternormals.jpg) que se desloca com o tempo -> ondulação;
+      //   - mistura reflexo e cor da água pelo termo de Fresnel (olhando de cima
+      //     vê-se a cor da água; olhando rasante, vê-se mais o reflexo);
+      //   - adiciona o brilho especular do Sol/Lua (uniform sunDirection).
+      // A água ocupa apenas a célula CENTRAL da matriz 3x3 do mundo.
+      const normaisAgua = carregarTextura(TEX_REPO + 'NormalMapping/waternormals.jpg', 1, false);
+      agua = new Water(new THREE.PlaneGeometry(2 * CELULA.meia, 2 * CELULA.meia), {
+         textureWidth: 512,
+         textureHeight: 512,
+         waterNormals: normaisAgua,
+         sunDirection: new THREE.Vector3(0.5, 0.8, 0.3).normalize(),
+         sunColor: 0xffffff,
+         waterColor: 0x1d4038,      // verde-escuro, como o fosso de Bodiam
+         distortionScale: 2.5,
+         fog: true
+      });
+      agua.material.uniforms.size.value = 0.6; // tamanho das ondas
       agua.rotation.x = -Math.PI / 2;
       agua.position.y = NIVEL_AGUA;
       agua.name = 'agua';
@@ -1241,22 +1300,38 @@ export function createCastle(scene, collision) {
       // chão de colisão perto das saídas, por onde o jogador cairia na água. O
       // excesso fora do octógono não é alcançável, pois o anel de barreiras
       // (abaixo) fica por dentro dele.
-      const octo = new THREE.Mesh(new THREE.CylinderGeometry(oct.raio, oct.raio, yT - yB, 8), matGramaAc);
+      const octo = new THREE.Mesh(uvCilindro(new THREE.CylinderGeometry(oct.raio, oct.raio, yT - yB, 8), oct.raio), matGramaAc);
       octo.position.set(oct.x, (yT + yB) / 2, oct.z);
       octo.rotation.y = Math.PI / 8;
       castelo.add(octo);
       collision.addCylinder(octo, oct.raio * ESCALA);
-      const octoAreia = new THREE.Mesh(new THREE.CylinderGeometry(12, 12, yA - yT, 8), matAreia);
+      const octoAreia = new THREE.Mesh(uvCilindro(new THREE.CylinderGeometry(12, 12, yA - yT, 8), 12), matAreia);
       octoAreia.position.set(oct.x, (yT + yA) / 2, oct.z);
       octoAreia.rotation.y = Math.PI / 8;
       castelo.add(octoAreia);
 
       // Passadiço do octógono até a margem oeste
       bloco(xMargem, oct.x - apotema + 1, yB, yT, zPass0, zPass1, matGramaAc);
-      bloco(xMargem - 60, oct.x - 8, yT, yA, oct.z - 3.5, oct.z + 3.5, matAreia, false);
 
-      // Margem (terra firme)
-      bloco(-600, xMargem, yB, yT, -600, 600, matGramaAc);
+      // --- T3: PLANO BASE (as 8 células em volta da célula central) -----------------
+      // Quatro faixas de terra firme (gramado) emolduram a água. O topo fica na
+      // mesma altura do acesso (yT) e a base abaixo do nível da água.
+      const C = CELULA.meia, W3 = MUNDO.meia;
+      bloco(-W3, W3, yB, yT, -W3, -C, matGramaAc); // norte (3 células)
+      bloco(-W3, W3, yB, yT,  C,  W3, matGramaAc); // sul   (3 células)
+      bloco(-W3, -C, yB, yT, -C,  C,  matGramaAc); // oeste (1 célula)
+      bloco( C,  W3, yB, yT, -C,  C,  matGramaAc); // leste (1 célula)
+
+      // --- T3: CAMINHO EXTERNO (trilha de areia) ---------------------------------------
+      // Saída: do passadiço até a borda oeste do mundo
+      const CE = CAMINHO_EXTERNO, mL = CE.largura / 2;
+      bloco(-W3, oct.x - 8, yT, yA, CE.zSaida - 3.5, CE.zSaida + 3.5, matAreia, false);
+      // Anel em volta da água (quatro trechos retos)
+      const A = CE.anel;
+      bloco(-A - mL, A + mL, yT, yA, -A - mL, -A + mL, matAreia, false); // norte
+      bloco(-A - mL, A + mL, yT, yA,  A - mL,  A + mL, matAreia, false); // sul
+      bloco(-A - mL, -A + mL, yT, yA, -A + mL, A - mL, matAreia, false); // oeste
+      bloco( A - mL,  A + mL, yT, yA, -A + mL, A - mL, matAreia, false); // leste
 
       // --- Barreiras invisíveis na beira d'água -----------------------------------
       // Ilha do castelo (aberta só onde o aterro chega)
@@ -1289,12 +1364,53 @@ export function createCastle(scene, collision) {
       // Laterais do passadiço
       barreira(xMargem, oct.x - apotema + 1.5, zPass0, zPass0 + 0.6, yT);
       barreira(xMargem, oct.x - apotema + 1.5, zPass1 - 0.6, zPass1, yT);
-      // Beira da margem (aberta onde o passadiço chega) e limites do mapa
-      barreira(xMargem - 0.6, xMargem, -600, zPass0, yT);
-      barreira(xMargem - 0.6, xMargem, zPass1, 600, yT);
-      barreira(-600, -599.4, -600, 600, yT);
-      barreira(-600, xMargem, -600, -599.4, yT);
-      barreira(-600, xMargem, 599.4, 600, yT);
+      // Beira da água no plano base (contorno da célula central), aberta onde o
+      // passadiço chega na margem oeste
+      barreira(-C - 0.6, C + 0.6, -C - 0.6, -C, yT);       // norte
+      barreira(-C - 0.6, C + 0.6,  C, C + 0.6, yT);        // sul
+      barreira( C, C + 0.6, -C, C, yT);                    // leste
+      barreira(-C - 0.6, -C, -C, zPass0, yT);              // oeste (antes do passadiço)
+      barreira(-C - 0.6, -C, zPass1, C, yT);               // oeste (depois do passadiço)
+      // Limites do mundo (bordas da matriz 3x3)
+      barreira(-W3, -W3 + 0.6, -W3, W3, yT);
+      barreira( W3 - 0.6, W3, -W3, W3, yT);
+      barreira(-W3, W3, -W3, -W3 + 0.6, yT);
+      barreira(-W3, W3,  W3 - 0.6, W3, yT);
+   }
+
+   // ============================================================================
+   // 9) OTIMIZAÇÃO (T3): JUNTA AS MALHAS ESTÁTICAS POR MATERIAL
+   //
+   //    O castelo tem milhares de peças (merlões, degraus, blocos...). Cada malha é
+   //    uma chamada de desenho, e no T3 a cena é desenhada mais vezes por quadro
+   //    (mapa de sombras + REFLEXO DA ÁGUA + câmera). Por isso, depois de montado,
+   //    as peças ESTÁTICAS e visíveis que usam o mesmo material são fundidas em
+   //    uma única geometria (BufferGeometryUtils.mergeGeometries), com a
+   //    transformação de cada peça "assada" nos vértices.
+   //    Os colisores não mudam: eles já foram calculados peça a peça quando cada
+   //    malha foi criada (e as portas, que se movem, ficam de fora: estão dentro
+   //    de grupos/pivôs, não são filhas diretas do grupo do castelo).
+   // ============================================================================
+   function juntarMalhasEstaticas() {
+      castelo.updateMatrixWorld(true);
+      const porMaterial = new Map();
+      for (const filho of [...castelo.children]) {
+         if (!filho.isMesh || !filho.visible || filho === agua || Array.isArray(filho.material)) continue;
+         let geo = filho.geometry.index ? filho.geometry.toNonIndexed() : filho.geometry.clone();
+         // só os atributos comuns a todas as geometrias (CSG traz também 'color')
+         for (const nome of Object.keys(geo.attributes)) {
+            if (!['position', 'normal', 'uv'].includes(nome)) geo.deleteAttribute(nome);
+         }
+         geo.applyMatrix4(filho.matrix); // transformação da peça dentro do castelo
+         if (!porMaterial.has(filho.material)) porMaterial.set(filho.material, []);
+         porMaterial.get(filho.material).push(geo);
+         castelo.remove(filho);
+      }
+      for (const [material, geos] of porMaterial) {
+         const malha = new THREE.Mesh(mergeGeometries(geos), material);
+         castelo.add(malha);
+         geos.forEach(g => g.dispose());
+      }
    }
 
    // ----------------------------------------------------------------------------
@@ -1308,6 +1424,7 @@ export function createCastle(scene, collision) {
    construirAlojamentos();
    construirTorreDeMenagem();
    construirPatio();
+   juntarMalhasEstaticas();
 
    // ----------------------------------------------------------------------------
    // Interface pública do módulo
@@ -1315,6 +1432,7 @@ export function createCastle(scene, collision) {
    return {
       group: castelo,
       doors: doors,
+      agua: agua,
       /**
        * Atualiza as animações das portas.
        * @param {number} delta tempo do quadro
@@ -1322,6 +1440,8 @@ export function createCastle(scene, collision) {
        */
       update: function (delta, posJogador) {
          for (let i = 0; i < doors.length; i++) doors[i].update(delta, posJogador);
+         // Animação da água: o tempo desloca o normal map das ondas
+         agua.material.uniforms.time.value += delta * 0.8;
       }
    };
 }
@@ -1348,6 +1468,7 @@ export class AnimatedDoor {
       this.velocidade    = velocidade;     // fração da abertura por segundo
       this.limiarColisao = limiarColisao;  // a partir de que ponto deixa de bloquear
       this.t             = 0;              // 0 = fechada, 1 = totalmente aberta
+      this.aoAbrir       = null;           // T3: callback chamado ao começar a abrir
       this._aplicar();
    }
 
@@ -1366,6 +1487,9 @@ export class AnimatedDoor {
       const dist = posJogador.distanceTo(this.ponto);
       const alvo = (dist < this.distancia) ? 1 : 0;
       if (this.t === alvo) return;
+
+      // T3: avisa quando a porta COMEÇA a abrir (usado para tocar o som da porta)
+      if (alvo === 1 && this.t === 0 && this.aoAbrir) this.aoAbrir(this);
 
       const sentido = Math.sign(alvo - this.t);
       this.t = THREE.MathUtils.clamp(this.t + sentido * this.velocidade * delta, 0, 1);
