@@ -211,7 +211,9 @@ export function createCastle(scene, collision) {
          geo = new THREE.BoxGeometry(largura, altura, profundidade);
          // T3: UVs em unidades do castelo (a textura não estica com o tamanho
          // da peça). Os caixotes mantêm as UVs originais (0..1 em cada face).
-         if (!uvOriginal) uvCaixa(geo);
+         // As UVs são recalculadas em coordenadas do CASTELO na junção das
+         // malhas (ver juntarMalhasEstaticas), por isso a marcação 'uvCaixa'.
+         if (!uvOriginal) { uvCaixa(geo); geo.userData.uvCaixa = true; }
          geoCacheBox.set(chave, geo);
       }
       return geo;
@@ -300,6 +302,7 @@ export function createCastle(scene, collision) {
       // T3: a geometria é criada no tamanho real (e não mais escalada a partir de
       // uma meia lua unitária) para as UVs da textura ficarem em unidades do castelo.
       const geo = uvCaixa(geometriaMeiaLua(largura / 2, espessura));
+      geo.userData.uvCaixa = true;
       const mesh = new THREE.Mesh(geo, material);
       // Se a altura for diferente do raio, o arco vira meia elipse
       mesh.scale.set(1, (y1 - y0) / (largura / 2), 1);
@@ -947,7 +950,10 @@ export function createCastle(scene, collision) {
       // (a passagem termina aqui, com o piso do caminho de ronda por cima).
       bloco(4, 7, 0, PORTAO.altura + 0.6, zFundo, zFundo + 8, matPedra);   // lateral leste
       bloco(-7, -4, 0, PORTAO.altura + 0.6, zFundo, zFundo + 8, matPedra); // lateral oeste
-      bloco(-7, 7, PORTAO.altura, PORTAO.altura + 0.6, zFundo, zFundo + 8, matPedra); // verga
+      // verga só sobre o vão (x de -4 a 4) e só onde o pórtico não está (z a partir
+      // de zC1): antes ia de -7 a 7 e entrava nas laterais e no pórtico, deixando
+      // faces coplanares sobrepostas (a parede "tremia")
+      bloco(-4, 4, PORTAO.altura, PORTAO.altura + 0.6, zC1, zFundo + 8, matPedra); // verga
 
       // ---------------------------------------------------------------------
       // PORTA 1: grade (portcullis) que DESLIZA PARA CIMA
@@ -1190,7 +1196,10 @@ export function createCastle(scene, collision) {
       const raioPraca = 8;
       bloco(-3, 3, 0, 0.15, -38, ESCOTILHA.z - raioPraca + 0.5, matCalcada, false);
       bloco(-3, 3, 0, 0.15, ESCOTILHA.z + raioPraca - 0.5, 38, matCalcada, false);
-      bloco(-16, 14, 0, 0.15, -3, 3, matCalcada, false);
+      // Trecho leste-oeste dividido em dois: sem sobrepor o trecho norte-sul no
+      // cruzamento (duas faces coplanares no mesmo lugar = z-fighting)
+      bloco(-16, -3, 0, 0.15, -3, 3, matCalcada, false);
+      bloco(  3, 14, 0, 0.15, -3, 3, matCalcada, false);
 
       // Poço no centro-sul do pátio
       construirPoco();
@@ -1324,13 +1333,18 @@ export function createCastle(scene, collision) {
 
       // --- T3: CAMINHO EXTERNO (trilha de areia) ---------------------------------------
       // Saída: do passadiço até a borda oeste do mundo
+      // Termina exatamente na borda oeste do octógono de areia (apótema do octógono
+      // de raio 12): antes ia até x = -8 e ficava COPLANAR com ele (z-fighting).
       const CE = CAMINHO_EXTERNO, mL = CE.largura / 2;
-      bloco(-W3, oct.x - 8, yT, yA, CE.zSaida - 3.5, CE.zSaida + 3.5, matAreia, false);
-      // Anel em volta da água (quatro trechos retos)
+      const zS0 = CE.zSaida - 3.5, zS1 = CE.zSaida + 3.5;
+      bloco(-W3, oct.x - 12 * Math.cos(Math.PI / 8), yT, yA, zS0, zS1, matAreia, false);
+      // Anel em volta da água (quatro trechos retos). O trecho OESTE é cortado onde
+      // a trilha de saída o cruza, para as duas não ficarem sobrepostas no mesmo plano.
       const A = CE.anel;
       bloco(-A - mL, A + mL, yT, yA, -A - mL, -A + mL, matAreia, false); // norte
       bloco(-A - mL, A + mL, yT, yA,  A - mL,  A + mL, matAreia, false); // sul
-      bloco(-A - mL, -A + mL, yT, yA, -A + mL, A - mL, matAreia, false); // oeste
+      bloco(-A - mL, -A + mL, yT, yA, -A + mL, zS0,    matAreia, false); // oeste (norte da saída)
+      bloco(-A - mL, -A + mL, yT, yA, zS1,     A - mL, matAreia, false); // oeste (sul da saída)
       bloco( A - mL,  A + mL, yT, yA, -A + mL, A - mL, matAreia, false); // leste
 
       // --- Barreiras invisíveis na beira d'água -----------------------------------
@@ -1395,13 +1409,25 @@ export function createCastle(scene, collision) {
       castelo.updateMatrixWorld(true);
       const porMaterial = new Map();
       for (const filho of [...castelo.children]) {
-         if (!filho.isMesh || !filho.visible || filho === agua || Array.isArray(filho.material)) continue;
+         // Malhas INVISÍVEIS (colisores, micro-degraus das rampas, barreiras): a
+         // caixa de colisão já foi calculada quando foram criadas, então elas saem
+         // da cena. Eram centenas de objetos percorridos à toa em cada uma das
+         // renderizações do quadro (câmera, sombra e reflexo da água).
+         if (filho.isMesh && !filho.visible) { castelo.remove(filho); continue; }
+         if (!filho.isMesh || filho === agua || Array.isArray(filho.material)) continue;
          let geo = filho.geometry.index ? filho.geometry.toNonIndexed() : filho.geometry.clone();
          // só os atributos comuns a todas as geometrias (CSG traz também 'color')
          for (const nome of Object.keys(geo.attributes)) {
             if (!['position', 'normal', 'uv'].includes(nome)) geo.deleteAttribute(nome);
          }
          geo.applyMatrix4(filho.matrix); // transformação da peça dentro do castelo
+         // UVs de caixa recalculadas com a posição da peça NO CASTELO (e não mais
+         // em relação ao centro de cada peça). Antes, duas peças encostadas no
+         // mesmo plano tinham a textura deslocada uma em relação à outra; onde
+         // elas se sobrepunham, o z-fighting alternava entre as duas texturas e a
+         // parede parecia "tremer e mudar" conforme o jogador andava. Agora a
+         // textura é contínua: peças vizinhas/sobrepostas mostram a mesma imagem.
+         if (filho.geometry.userData.uvCaixa) uvCaixa(geo);
          if (!porMaterial.has(filho.material)) porMaterial.set(filho.material, []);
          porMaterial.get(filho.material).push(geo);
          castelo.remove(filho);

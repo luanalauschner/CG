@@ -79,12 +79,15 @@ export class CameraController {
       this.spawn     = spawn.clone();
 
       // --- Câmera em primeira pessoa -------------------------------------------
-      this.fpCamera = new THREE.PerspectiveCamera(FOV_BASE, window.innerWidth / window.innerHeight, 0.05, 2000);
+      // near = 0.1 (antes 0.05): a precisão do depth buffer depende de far/near.
+      // Com 0.05, a trilha de areia (0.19 acima do gramado) piscava (z-fighting)
+      // a partir de ~300 unidades. As armas ficam a > 0.3 da câmera, sem corte.
+      this.fpCamera = new THREE.PerspectiveCamera(FOV_BASE, window.innerWidth / window.innerHeight, 0.1, 2000);
       this.fpCamera.position.set(spawn.x, spawn.y + ALTURA_OLHOS, spawn.z);
       scene.add(this.fpCamera); // precisa estar na cena para a arma (filha) ser desenhada
 
       // --- Câmera orbital, usada para inspecionar o ambiente (tecla 'c') --------
-      this.orbitCamera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 3000);
+      this.orbitCamera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1.0, 3000);
       this.orbitCamera.position.set(0, 45 * ESCALA, -300 * ESCALA);
       this.orbitCamera.lookAt(0, 8 * ESCALA, 0);
 

@@ -193,10 +193,14 @@ export class SistemaDeInimigos {
       const altura = caixa.max.y - caixa.min.y;
       const raioAcerto = 0.42 * Math.max(caixa.max.x - caixa.min.x, caixa.max.z - caixa.min.z);
 
-      // Luz pontual de baixa intensidade, colorida, no meio do corpo
+      // Luz pontual de baixa intensidade, colorida, no meio do corpo.
+      // Ela fica direto na CENA (e não dentro da raiz do inimigo): o three.js só
+      // conta luzes visíveis e presentes na cena, e mudar o NÚMERO de luzes obriga
+      // a recompilar os shaders de TODOS os materiais - o jogo travava ao apertar
+      // H (raiz.visible muda) e quando um inimigo morria (raiz sai da cena).
+      // Assim o número de luzes é sempre o mesmo; só a intensidade muda.
       const luz = new THREE.PointLight(tipo.corLuz, 0, 13, 1.4);
-      luz.position.y = altura * 0.55;
-      raiz.add(luz);
+      this.scene.add(luz);
 
       // Barra de energia: fundo escuro + preenchimento. Usa Lambert com emissive
       // para ser legível tanto de dia quanto de noite.
@@ -213,7 +217,8 @@ export class SistemaDeInimigos {
       raiz.add(barra);
 
       const ini = {
-         def, tipo, raiz, corpo, luz, barra, preench, matBarra, matFundo, materiais,
+         def, tipo, raiz, corpo, luz, alturaLuz: altura * 0.55,
+         barra, preench, matBarra, matFundo, materiais,
          altura, raioAcerto,
          vida: tipo.vida, vidaMax: tipo.vida,
          t: Math.random(),          // fase da patrulha (0..1 ida e volta)
@@ -229,7 +234,14 @@ export class SistemaDeInimigos {
       };
       // Posição inicial
       this._posicionar(ini, 0);
+      this._moverLuz(ini);
       this.inimigos.push(ini);
+   }
+
+   /** A luz (que está na cena, não na raiz) acompanha o inimigo. */
+   _moverLuz(ini) {
+      ini.luz.position.copy(ini.raiz.position);
+      ini.luz.position.y += ini.alturaLuz;
    }
 
    // ---------------------------------------------------------------------------
@@ -308,6 +320,7 @@ export class SistemaDeInimigos {
          ini.matBarra.opacity = 1;
          ini.matFundo.opacity = 0.85;
          this._posicionar(ini, 0);
+         this._moverLuz(ini);
       }
       for (const p of this.projeteis) this.scene.remove(p.malha);
       this.projeteis = [];
@@ -420,7 +433,8 @@ export class SistemaDeInimigos {
                this.aoMorrer(chao, ini.def.chave);
             }
          }
-         ini.luz.intensity = intensidadeLuz;
+         ini.luz.intensity = ini.removido ? 0 : intensidadeLuz;
+         this._moverLuz(ini);
       }
    }
 

@@ -183,7 +183,20 @@ gerenciadorDeCarga.onLoad = () => {
    document.getElementById('loader').style.visibility = 'hidden';
 };
 
+/**
+ * Compila agora os shaders de tudo o que existe na cena, inclusive dos inimigos,
+ * que de dia estão invisíveis. Sem isso, a 1ª vez que se aperta H (noite) os
+ * materiais dos inimigos eram compilados na hora e o jogo dava uma travada.
+ */
+function preaquecerShaders() {
+   const visiveis = inimigos.inimigos.map(ini => ini.raiz.visible);
+   for (const ini of inimigos.inimigos) if (!ini.removido) ini.raiz.visible = true;
+   renderer.compile(scene, cameraCtrl.camera);
+   inimigos.inimigos.forEach((ini, i) => { ini.raiz.visible = visiveis[i]; });
+}
+
 botaoStart.addEventListener('click', () => {
+   preaquecerShaders();
    iniciado = true;
    sons.iniciar();                        // áudio liberado pela interação do usuário
    cameraCtrl.setPausado(false);

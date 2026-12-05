@@ -85,9 +85,13 @@ export function createInterior(scene, collision) {
    // ----------------------------------------------------------------------------
    const furo = solido(new THREE.CylinderGeometry(ESCOTILHA.raio, ESCOTILHA.raio, 2, 40), 0, 0, 0);
 
+   // A praça tem um furo um pouco MENOR que o aro (que fica por cima dela): assim a
+   // parede interna do poço é só a do aro. Com o mesmo furo nas duas peças, as
+   // paredes internas ficavam coplanares e a textura piscava (z-fighting).
+   const furoPraca = solido(new THREE.CylinderGeometry(ARO.raioExt - 0.1, ARO.raioExt - 0.1, 2, 48), 0, 0, 0);
    const praca = CSG.toMesh(
       solido(new THREE.CylinderGeometry(PRACA.raio, PRACA.raio, PRACA.altura, 48), 0, PRACA.altura / 2, 0)
-         .subtract(furo), new THREE.Matrix4(), matPedraEs);
+         .subtract(furoPraca), new THREE.Matrix4(), matPedraEs);
    uvCaixa(praca.geometry); // UVs em unidades do castelo (ver textures.js)
    grupo.add(praca);
 

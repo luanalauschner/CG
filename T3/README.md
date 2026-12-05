@@ -19,11 +19,11 @@ do repositório:
 python3 -m http.server 8000
 ```
 
-e abrir <http://localhost:8000/T1/> (página `index.html`). O antigo `T2.html`
+e abrir <http://localhost:8000/T3/> (página `index.html`). O `T3.html`
 apenas redireciona para ela.
 
 **GitHub Pages:** com esta pasta no branch publicado (`gh-pages`), o jogo fica
-em `https://<usuario>.github.io/CG/T1/`.
+em `https://<usuario>.github.io/CG/T3/`.
 
 ## Organização dos arquivos
 

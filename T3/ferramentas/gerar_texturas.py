@@ -9,7 +9,7 @@ Gera as texturas ESPECIAIS do T3 que não existem prontas no repositório:
 A base das placas é a textura de granito do repositório (assets/textures),
 tingida com a cor da chave, com moldura e o símbolo em relevo.
 
-Uso (a partir da pasta T1):  python3 ferramentas/gerar_texturas.py
+Uso (a partir da pasta T3):  python3 ferramentas/gerar_texturas.py
 """
 import math
 import numpy as np

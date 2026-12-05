@@ -41,7 +41,7 @@ import * as THREE from 'three';
 // -------------------------------------------------------------------------------------
 export const gerenciadorDeCarga = new THREE.LoadingManager();
 
-// Caminhos: assets do próprio trabalho (T1/assets) e assets já disponibilizados no
+// Caminhos: assets do próprio trabalho (T3/assets) e assets já disponibilizados no
 // repositório da disciplina (../assets) - estes NÃO são copiados para a pasta.
 export const TEX_LOCAL = './assets/textures/';
 export const TEX_REPO  = '../assets/textures/';
@@ -80,6 +80,9 @@ export function carregarTextura(caminho, tamanho = 1, cor = true) {
  *   p.tamanho     tamanho do ladrilho, em unidades de UV (ver carregarTextura)
  *   p.cor         cor multiplicada pela textura (tingimento), padrão branco
  *   p.forcaNormal intensidade do relevo do normal map
+ *   p.sobreposta  true = camada fina apoiada sobre outra superfície (trilhas, calçada):
+ *                 usa polygonOffset para vencer sempre o teste de profundidade contra
+ *                 o chão de baixo, evitando o "pisca-pisca" (z-fighting) à distância
  *   p.uvOriginal  true = a malha usa as UVs originais da geometria (0..1 por face),
  *                 ex.: caixotes, em que a imagem inteira deve aparecer em cada face
  *   p.extra       outras propriedades do material (emissive, side...)
@@ -95,6 +98,11 @@ export function materialTexturizado(p) {
       mat.normalMap = carregarTextura(p.normal, tamanho, false);
       const f = p.forcaNormal ?? 1.0;
       mat.normalScale.set(f, f);
+   }
+   if (p.sobreposta) {
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -1;
+      mat.polygonOffsetUnits = -4;
    }
    mat.userData.uvOriginal = p.uvOriginal === true;
    return mat;
@@ -156,11 +164,13 @@ export function materiais() {
       // --- Chão -------------------------------------------------------------------
       grama:       materialTexturizado({ mapa: TEX_REPO + 'grass.jpg', tamanho: 10, cor: "rgb(215,235,200)" }),
       gramaAcesso: materialTexturizado({ mapa: TEX_REPO + 'grass.jpg', tamanho: 10, cor: "rgb(230,245,210)" }),
-      areia:       materialTexturizado({ mapa: TEX_REPO + 'sand.jpg', tamanho: 6, cor: "rgb(245,230,200)" }),
+      areia:       materialTexturizado({ mapa: TEX_REPO + 'sand.jpg', tamanho: 6, cor: "rgb(245,230,200)",
+                                         sobreposta: true }),
       // calçada do pátio: cascalho/pedriscos com normal map próprio do repositório
       calcada:     materialTexturizado({ mapa: TEX_REPO + 'Pebbles/Pebbles_002_COLOR.jpg',
                                          normal: TEX_REPO + 'Pebbles/Pebbles_002_NRM.jpg',
-                                         tamanho: 3.5, cor: "rgb(225,220,210)", forcaNormal: 1.0 })
+                                         tamanho: 3.5, cor: "rgb(225,220,210)", forcaNormal: 1.0,
+                                         sobreposta: true })
    };
    return biblioteca;
 }

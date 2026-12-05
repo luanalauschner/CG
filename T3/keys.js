@@ -89,6 +89,15 @@ export class SistemaDeChaves {
       this.tempo       = 0;
       this.ativo       = true;      // false nas telas de fim de jogo
 
+      // Uma luz por chave, criada AGORA e sempre na cena (apagada). Antes a luz era
+      // criada quando o inimigo morria: o número de luzes da cena mudava e todos os
+      // shaders eram recompilados, travando o jogo por um instante.
+      this.luzes = CORES_CHAVES.map((c) => {
+         const luz = new THREE.PointLight(c.cor, 0, 8.0, 2.0);
+         scene.add(luz);
+         return luz;
+      });
+
       this._criarHUD();
       window.addEventListener('keydown', (e) => {
          if (e.code === 'KeyK' && !e.repeat && this.ativo) this.alternarTodas();
@@ -104,15 +113,11 @@ export class SistemaDeChaves {
       const malha = criarMalhaChave(this.raio, indice);
       malha.position.copy(posicao);
 
-      // Luz pontual emitida pela chave (na cor da chave)
-      const luz = new THREE.PointLight(
-         CORES_CHAVES[indice].cor,
-         3.0,      // Intensidade
-         8.0,      // Alcance da luz
-         2.0       // Atenuação
-      );
-      luz.position.set(0, 0.3, 0);
-      malha.add(luz);
+      // Luz pontual emitida pela chave (na cor da chave): reaproveita a luz já
+      // existente dessa chave, só acende e posiciona (ver construtor)
+      const luz = this.luzes[indice];
+      luz.intensity = 3.0;
+      luz.position.set(posicao.x, posicao.y + 0.3, posicao.z);
 
       this.scene.add(malha);
       this.noChao.push({ malha, indice, luz, base: posicao.clone(), tempo: 0 });
@@ -128,6 +133,7 @@ export class SistemaDeChaves {
    /** Remove todas as chaves do cenário e zera o inventário (reinício do jogo). */
    reiniciar() {
       for (const c of this.noChao) this.scene.remove(c.malha);
+      for (const luz of this.luzes) luz.intensity = 0;
       this.noChao = [];
       this.carregadas = new Set();
       this.salvas = new Set();
@@ -175,9 +181,11 @@ export class SistemaDeChaves {
                               c.base.y + 0.9 * subida + Math.sin(this.tempo * 2.5 + i) * 0.15,
                               c.base.z);
          c.malha.rotation.y += delta * 2;
+         c.luz.position.set(c.malha.position.x, c.malha.position.y + 0.3, c.malha.position.z);
 
             if (c.tempo > 0.4 && c.malha.position.distanceTo(peito) < DIST_COLETA) {
                    this.scene.remove(c.malha);
+                   c.luz.intensity = 0;
 
                this.noChao.splice(i, 1);
 
